@@ -43,6 +43,7 @@ struct FpsLaunchArgs {
     uint32_t promoted_tile_bytes;
     uint32_t cascade_tile_bytes;
     uint32_t center_bytes;
+    uint32_t block_num;
 };
 
 // DType: 0 = float32, 1 = float16 stored as raw uint16_t on the host.

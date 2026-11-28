@@ -91,7 +91,7 @@ void Launch(const torch::Tensor& src, const torch::Tensor& src_soa,
             torch::Tensor& dist, torch::Tensor& best_dist,
             torch::Tensor& best_index, torch::Tensor& out, int64_t batch_size,
             int64_t single_out_size, int64_t single_start,
-            int64_t dispatch_points)
+            int64_t dispatch_points, uint32_t block_num)
 {
     FpsLaunchArgs<T> args{};
     const bool batched = ptr.defined();
@@ -109,6 +109,7 @@ void Launch(const torch::Tensor& src, const torch::Tensor& src_soa,
     args.batch_size = batch_size;
     args.single_out_size = single_out_size;
     args.single_start = single_start;
+    args.block_num = block_num;
 
     // SIMT 路径直接读取 GM，不使用向量路径的 UB 布局。
     if (!FpsUsesFallback(DType, args.max_batch_points, args.feature_dim)) {
@@ -137,7 +138,7 @@ torch::Tensor AllocateAndLaunch(const torch::Tensor& src,
                                 const torch::Tensor& start,
                                 int64_t out_size, int64_t batch_size,
                                 int64_t single_start,
-                                int64_t dispatch_points)
+                                int64_t dispatch_points, uint32_t block_num)
 {
     auto long_options = torch::TensorOptions()
                             .dtype(torch::kLong)
@@ -154,13 +155,37 @@ torch::Tensor AllocateAndLaunch(const torch::Tensor& src,
     if (src.scalar_type() == torch::kFloat) {
         Launch<float, 0>(src, src_soa, ptr, out_ptr, start, dist, best_dist,
                          best_index, out, batch_size, out_size, single_start,
-                         dispatch_points);
+                         dispatch_points, block_num);
     } else {
         Launch<uint16_t, 1>(src, src_soa, ptr, out_ptr, start, dist,
                             best_dist, best_index, out, batch_size, out_size,
-                            single_start, dispatch_points);
+                            single_start, dispatch_points, block_num);
     }
     return out;
+}
+
+uint32_t SelectBatchBlockNum(const torch::Tensor& src, const int64_t* ptr_data,
+                             const int64_t* out_ptr_data, int64_t batch_size)
+{
+    if (batch_size <= 1) {
+        return 1;
+    }
+    // Keep source/distance and output transactions separate between batches.
+    const int64_t elem_bytes = src.element_size();
+    const int64_t feature_dim = src.size(1);
+    for (int64_t batch = 0; batch <= batch_size; ++batch) {
+        const int64_t src_point = ptr_data[batch];
+        if ((src_point * elem_bytes) % 32 != 0 ||
+            (src_point * feature_dim * elem_bytes) % 32 != 0 ||
+            (out_ptr_data[batch] * 8) % 512 != 0) {
+            return 1;
+        }
+    }
+    auto platform = platform_ascendc::PlatformAscendCManager::GetInstance();
+    TORCH_CHECK(platform != nullptr, "fps: platform information unavailable");
+    const uint32_t available = std::max<uint32_t>(platform->GetCoreNumAiv(), 1);
+    return static_cast<uint32_t>(
+        std::min<int64_t>(batch_size, static_cast<int64_t>(available)));
 }
 
 }  // namespace
@@ -200,7 +225,7 @@ torch::Tensor fps_npu_single(torch::Tensor src, int64_t out_size,
     }
     return AllocateAndLaunch(src, torch::Tensor(), torch::Tensor(),
                              torch::Tensor(), out_size, 1, start_index,
-                             num_points);
+                             num_points, 1);
 }
 
 torch::Tensor fps_npu_batch(torch::Tensor src, torch::Tensor ptr,
@@ -248,6 +273,7 @@ torch::Tensor fps_npu_batch(torch::Tensor src, torch::Tensor ptr,
     if (out_size == 0) {
         return torch::empty({0}, ptr.options());
     }
+    const uint32_t block_num = SelectBatchBlockNum(src, ptr_data, out_ptr_data, batch_size);
     return AllocateAndLaunch(src, ptr, out_ptr, start, out_size, batch_size, 0,
-                             max_batch_points);
+                             max_batch_points, block_num);
 }

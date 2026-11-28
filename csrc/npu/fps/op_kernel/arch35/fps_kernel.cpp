@@ -373,9 +373,11 @@ template <typename T, int DType>
 void Fps(const T* src, const FpsLaunchArgs<T>& args, aclrtStream stream)
 {
     // Unaligned int64 output ranges from neighboring batches can share a
-    // 32-byte GM transaction. Process batches on one AIV core so those scalar
-    // writes cannot race; the official performance cases are single-batch.
-    const uint32_t blockNum = 1;
+    // 32-byte GM transaction. The host counts block_num only when every
+    // batch's dist/src_soa boundary is 32-byte aligned and every out_ptr
+    // boundary is 512-byte aligned, so per-batch GM writes cannot overlap a
+    // transaction; otherwise batches stay on one AIV core.
+    const uint32_t blockNum = args.block_num;
     const uint32_t* ptr = reinterpret_cast<const uint32_t*>(args.ptr);
     const uint32_t* outPtr = reinterpret_cast<const uint32_t*>(args.out_ptr);
     const uint32_t* start = reinterpret_cast<const uint32_t*>(args.start);
