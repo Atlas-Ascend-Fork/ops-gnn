@@ -28,6 +28,7 @@ _REDUCE = {"sum": 0, "add": 0, "mean": 1, "min": 2, "max": 3}
 _DTYPE = {torch.float32: 0, torch.float16: 1, torch.bfloat16: 2, torch.int8: 3, torch.int32: 4}
 _VALIDATED = OrderedDict()
 _METADATA_VALIDATED = OrderedDict()
+_BACKWARD_META = OrderedDict()
 _COO_LAYOUTS = OrderedDict()
 _INPUT_DTYPES = (torch.float32, torch.float16, torch.bfloat16, torch.int8)
 
@@ -79,6 +80,7 @@ def _validate(ptr, col, n):
 def clear_validation_cache() -> None:
     _VALIDATED.clear()
     _METADATA_VALIDATED.clear()
+    _BACKWARD_META.clear()
     _COO_LAYOUTS.clear()
 
 
@@ -86,11 +88,12 @@ class _CacheInfo(NamedTuple):
     csr_entries: int
     metadata_entries: int
     coo_entries: int
+    backward_meta_entries: int
 
 
 def validation_cache_info() -> _CacheInfo:
     """Return an immutable snapshot of cache entry counts; expose no tensors."""
-    return _CacheInfo(len(_VALIDATED), len(_METADATA_VALIDATED), len(_COO_LAYOUTS))
+    return _CacheInfo(len(_VALIDATED), len(_METADATA_VALIDATED), len(_COO_LAYOUTS), len(_BACKWARD_META))
 
 
 def _meta_tensor(t, length, name, device):
@@ -219,6 +222,57 @@ def _dispatch(ptr, col, value, mat, reduce, *, row=None, rowcount=None, colptr=N
     return _Spmm.apply(value, mat, metadata)
 
 
+def _backward_meta(rowptr, col, n, need_csc):
+    """Cached backward metadata for an unchanged CSR topology.
+
+    Rebuilding row/perm/colptr/rowcount on every forward call re-runs one
+    index conversion, one argsort and one pointer conversion per iteration of
+    fixed-topology training. Entries bind the exact rowptr/col tensor
+    identities, their version counters and the node/edge counts. Exact content
+    snapshots also detect writes through independent set_/.data aliases;
+    inference tensors (no version counter) never participate in caching.
+    perm/colptr are only built when the dense gradient path needs them.
+    """
+    versions = (_version(rowptr), _version(col))
+    e = col.numel()
+    if None in versions:
+        return _build_backward_meta(rowptr, col, n, e, need_csc)
+    key = (id(rowptr), id(col), *versions, n, e)
+    cached = _BACKWARD_META.get(key)
+    same_identity = cached is not None and cached[0]() is rowptr and cached[1]() is col
+    if same_identity and bool(((rowptr == cached[6]).all() & (col == cached[7]).all()).item()):
+        _BACKWARD_META.move_to_end(key)
+        row, rowcount, colptr, perm = cached[2:6]
+        if need_csc and perm is None:
+            perm = torch.argsort(col, stable=True)
+            colptr = _C.convert(col[perm], n + 1, True)
+            _BACKWARD_META[key] = (cached[0], cached[1], row, rowcount, colptr, perm, cached[6], cached[7])
+            return row, rowcount, colptr, perm
+        return (row, None, None, None) if not need_csc else (row, rowcount, colptr, perm)
+    _BACKWARD_META.pop(key, None)
+    row = _C.convert(rowptr, e, False)
+    rowcount = rowptr[1:] - rowptr[:-1]
+    colptr = perm = None
+    if need_csc:
+        perm = torch.argsort(col, stable=True)
+        colptr = _C.convert(col[perm], n + 1, True)
+    if len(_BACKWARD_META) >= 32:
+        _BACKWARD_META.popitem(last=False)
+    _BACKWARD_META[key] = (weakref.ref(rowptr), weakref.ref(col), row, rowcount, colptr, perm,
+                           rowptr.clone(), col.clone())
+    return (row, None, None, None) if not need_csc else (row, rowcount, colptr, perm)
+
+
+def _build_backward_meta(rowptr, col, n, e, need_csc):
+    row = _C.convert(rowptr, e, False)
+    rowcount = rowptr[1:] - rowptr[:-1]
+    colptr = perm = None
+    if need_csc:
+        perm = torch.argsort(col, stable=True)
+        colptr = _C.convert(col[perm], n + 1, True)
+    return row, rowcount, colptr, perm
+
+
 def csr_spmm(
     rowptr: torch.Tensor,
     col: torch.Tensor,
@@ -241,15 +295,11 @@ def csr_spmm(
     if not isinstance(reduce, str) or reduce not in _REDUCE:
         raise ValueError("reduce must be sum/add/mean/min/max")
     r = _REDUCE[reduce]
-    row = rowcount = cp = perm = None
     _validate(rowptr, col, mat.size(-2))
+    row = rowcount = cp = perm = None
     if r < 2 and torch.is_grad_enabled():
         if mat.requires_grad or (value is not None and value.requires_grad):
-            row = _C.convert(rowptr, col.numel(), False)
-            if mat.requires_grad:
-                perm = torch.argsort(col, stable=True)
-                cp = _C.convert(col[perm], mat.size(-2) + 1, True)
-                rowcount = rowptr[1:] - rowptr[:-1]
+            row, rowcount, cp, perm = _backward_meta(rowptr, col, mat.size(-2), mat.requires_grad)
     result = _dispatch(
         rowptr, col, value, mat, r, row=row, rowcount=rowcount, colptr=cp, perm=perm, output_dtype=output_dtype
     )

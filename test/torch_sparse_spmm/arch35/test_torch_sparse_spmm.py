@@ -99,6 +99,41 @@ def test_cpu_spmm_keeps_original_implementation():
     assert torch.equal(out, torch.tensor([[1.0, 0.0], [0.0, 2.0]]))
 
 
+@pytest.mark.parametrize("alias_kind", ["set", "data", "view"])
+@pytest.mark.parametrize("changed", ["rowptr", "col"])
+@pytest.mark.parametrize("reduce", ["sum", "mean"])
+def test_backward_metadata_observes_storage_alias_writes(alias_kind, changed, reduce):
+    npu.clear_validation_cache()
+    ptr = torch.tensor([0, 1, 2], dtype=torch.long, device="npu")
+    col = torch.tensor([0, 1], dtype=torch.long, device="npu")
+    target = ptr if changed == "rowptr" else col
+    if alias_kind == "set":
+        alias = torch.empty(0, dtype=torch.long, device="npu").set_(target)
+    elif alias_kind == "data":
+        alias = target.data
+    else:
+        alias = target.view(-1)
+    upstream = torch.tensor([[2.0], [5.0]], device="npu")
+    for update in (False, True, False):
+        contents = ([0, 2, 2] if update else [0, 1, 2]) if changed == "rowptr" else (
+            [1, 0] if update else [0, 1])
+        alias.copy_(torch.tensor(contents, dtype=torch.long, device="npu"))
+        matrix = torch.tensor([[3.0], [7.0]], device="npu", requires_grad=True)
+        result = npu.csr_spmm(ptr, col, None, matrix, reduce)
+        result.backward(upstream)
+        p, c = ptr.cpu(), col.cpu()
+        expected = torch.zeros((2, 1))
+        expected_out = torch.zeros((2, 1))
+        for row in range(2):
+            count = int(p[row + 1] - p[row])
+            scale = max(count, 1) if reduce == "mean" else 1
+            for edge in range(int(p[row]), int(p[row + 1])):
+                expected[c[edge]] += upstream.cpu()[row] / scale
+                expected_out[row] += matrix.detach().cpu()[c[edge]] / scale
+        torch.testing.assert_close(result.detach().cpu(), expected_out, rtol=0, atol=0)
+        torch.testing.assert_close(matrix.grad.cpu(), expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("dtype,outdtype", COMBOS)
 @pytest.mark.parametrize("reduce", ["sum", "mean", "min", "max"])
 @pytest.mark.parametrize("batch,feature_values", [(False, False), (True, True)])
