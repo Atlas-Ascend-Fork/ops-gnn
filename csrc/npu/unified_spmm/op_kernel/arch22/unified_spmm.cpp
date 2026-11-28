@@ -14,12 +14,11 @@
 namespace opsgnn {
 
 void UnifiedSpmm(uint32_t blocks, aclrtStream stream, void* x, void* out,
-                 void* ptr, void* idx, void* split, void* tiling)
+                 void* ptr, void* idx, void* tiling)
 {
     unified_spmm<<<blocks, nullptr, stream>>>(static_cast<uint8_t*>(x),
         static_cast<uint8_t*>(out), static_cast<uint8_t*>(ptr),
-        static_cast<uint8_t*>(idx), static_cast<uint8_t*>(split),
-        static_cast<uint8_t*>(tiling));
+        static_cast<uint8_t*>(idx), static_cast<uint8_t*>(tiling));
 }
 
 }  // namespace opsgnn

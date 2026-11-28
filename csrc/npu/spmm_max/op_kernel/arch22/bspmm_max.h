@@ -15,7 +15,7 @@
 namespace opsgnn {
 
 void BspmmMax(uint32_t blocks, aclrtStream stream, void* x, void* out,
-                 void* ptr, void* idx, void* split, uint32_t m, uint32_t k,
+                 void* ptr, void* idx, uint32_t m, uint32_t k,
                  uint32_t n, uint32_t nnz, uint32_t batches,
                  uint32_t ubBytes, uint32_t hasNan);
 

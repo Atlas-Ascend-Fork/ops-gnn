@@ -14,12 +14,12 @@
 namespace opsgnn {
 
 void SpmmSum(uint32_t blocks, aclrtStream stream, void* x, void* out,
-             void* ptr, void* idx, void* split, uint32_t m, uint32_t k,
+             void* ptr, void* idx, uint32_t m, uint32_t k,
                    uint32_t n, uint32_t nnz, uint32_t ubBytes, uint32_t hasNan)
 {
     spmm_sum<<<blocks, nullptr, stream>>>(static_cast<uint8_t*>(x),
         static_cast<uint8_t*>(out), static_cast<uint8_t*>(ptr),
-        static_cast<uint8_t*>(idx), static_cast<uint8_t*>(split),
+        static_cast<uint8_t*>(idx),
         m, k, n, nnz, ubBytes, hasNan);
 }
 

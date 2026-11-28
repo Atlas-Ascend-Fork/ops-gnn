@@ -15,6 +15,8 @@ import importlib
 import math
 import os
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,41 @@ import torch
 
 unified_spmm_reference = runpy.run_path(Path(__file__).with_name("golden.py"))[
     "unified_spmm_reference"]
+
+
+def _check_conversion_cache_memory(edges, entries):
+    import ops_gnn
+    import torch_npu
+
+    torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
+    columns = [torch.empty(1024, dtype=torch.long, device="npu") for _ in range(entries)]
+    pointer = torch.tensor([0, 1024], dtype=torch.long, device="npu")
+    source = torch.zeros((1, 1), device="npu")
+    for size in (1024, edges):
+        pointer[1] = size
+        for column in columns:
+            column.resize_(size).zero_()
+            result = ops_gnn.spmm(pointer, column, source, reduce="sum")
+            torch.npu.synchronize()
+            torch.testing.assert_close(result.cpu(), torch.zeros((1, 1)), rtol=0, atol=0)
+            del result
+    torch.npu.synchronize()
+    input_bytes = sum(column.untyped_storage().nbytes() for column in columns)
+    retained = torch.npu.memory_allocated() - input_bytes
+    assert retained <= (256 + 16) * 1024 * 1024, retained
+
+
+@pytest.mark.parametrize("edges,entries", [(40 * 1024 * 1024, 2), (68 * 1024 * 1024, 1)])
+def test_conversion_cache_bounds_after_resize(op, edges, entries):
+    # A fresh process isolates allocator accounting from unrelated test tensors.
+    # Exercise real Python APIs, including replacement and one oversize entry.
+    script = (
+        "import runpy; "
+        f"runpy.run_path({str(Path(__file__).resolve())!r})"
+        f"['_check_conversion_cache_memory']({edges}, {entries})"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.fixture
@@ -62,6 +99,24 @@ def assert_reference_result(got, expected, reduce, dtype):
         assert torch.equal(got, expected)
     else:
         torch.testing.assert_close(got, expected, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("index_dtype", [torch.int32, torch.int64])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_csr_conversion_and_strided_alias_updates(op, bop, index_dtype, dtype):
+    ptr = torch.tensor([99, 0, 99, 2, 99, 2, 99, 4, 99], dtype=index_dtype).npu()[1::2]
+    idx = torch.tensor([99, 0, 99, 2, 99, 1, 99, 0, 99], dtype=index_dtype).npu()[1::2]
+    for batches in (1, 2):
+        shape = (3, 17) if batches == 1 else (3, batches, 17)
+        source = (torch.arange(math.prod(shape)).reshape(shape) % 11 - 5).to(dtype)
+        source[2, ..., 0] = float("nan")
+        operation = op if batches == 1 else bop
+        for first in (0, 1, 2):
+            idx.data[0] = first
+            for reduce in ("sum", "min", "max"):
+                expected = unified_spmm_reference(ptr.cpu(), idx.cpu(), source, reduce)
+                actual = operation(ptr, idx, source.npu(), reduce=reduce)
+                torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0, equal_nan=True)
 
 
 def test_reference():

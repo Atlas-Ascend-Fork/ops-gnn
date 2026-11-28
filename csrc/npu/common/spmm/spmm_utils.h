@@ -41,11 +41,11 @@ constexpr uint32_t SPMM_ALIGN_BYTES = 32;
 #ifdef OPSGNN_ENABLE_SPMM_HOST
 
 using SpmmLauncher = void (*)(uint32_t, aclrtStream, void*, void*, void*,
-                              void*, void*, uint32_t, uint32_t, uint32_t,
-                              uint32_t, uint32_t, uint32_t);
+                              void*, uint32_t, uint32_t, uint32_t, uint32_t,
+                              uint32_t, uint32_t);
 using BspmmLauncher = void (*)(uint32_t, aclrtStream, void*, void*, void*,
-                               void*, void*, uint32_t, uint32_t, uint32_t,
-                               uint32_t, uint32_t, uint32_t, uint32_t);
+                               void*, uint32_t, uint32_t, uint32_t, uint32_t,
+                               uint32_t, uint32_t, uint32_t);
 
 struct SpmmHostShape {
     int64_t rows;
@@ -164,22 +164,19 @@ inline torch::Tensor LaunchSpmmCopyLhs(const torch::Tensor& indptr,
         std::vector<int64_t>{shape.rows, shape.features};
     auto result = out ? *out : torch::empty(outputShape, x.options());
     if (shape.rows == 0 || shape.batches == 0) return result;
-    auto split = torch::arange(static_cast<int64_t>(blocks) + 1,
-                               indptr.options().dtype(at::kLong));
-    split = at::floor_divide(split * shape.rows, blocks).to(at::kInt);
-    auto ptr = indptr.to(at::kInt).contiguous();
-    auto idx = indices.to(at::kInt).contiguous();
+    auto ptr = CachedCsrInt32(indptr);
+    auto idx = CachedCsrInt32(indices);
     auto features = x.contiguous();
     uint32_t hasNan = CachedHasNan(x);
     auto stream = c10_npu::getCurrentNPUStream(x.get_device()).stream();
     if (x.dim() == 3) {
         batchLaunch(blocks, stream, features.data_ptr(), result.data_ptr(),
-                    ptr.data_ptr(), idx.data_ptr(), split.data_ptr(),
+                    ptr.data_ptr(), idx.data_ptr(),
                     shape.rows, shape.sources, shape.features, shape.edges,
                     shape.batches, ubBytes, hasNan);
     } else {
         launch(blocks, stream, features.data_ptr(), result.data_ptr(),
-               ptr.data_ptr(), idx.data_ptr(), split.data_ptr(), shape.rows,
+               ptr.data_ptr(), idx.data_ptr(), shape.rows,
                shape.sources, shape.features, shape.edges, ubBytes, hasNan);
     }
     return result;
@@ -242,21 +239,20 @@ template <SpmmReduce Reduce>
 class SpmmCopyLhsKernel {
 public:
     __aicore__ inline void Init(GM_ADDR featureData, GM_ADDR outputData,
-        GM_ADDR indptrData, GM_ADDR indicesData, GM_ADDR rowSplitData,
-        uint32_t numDstRows, uint32_t numSrcRows, uint32_t featureDim,
-        uint32_t nonZeroCount, uint32_t ubBytes, uint32_t hasNan,
-        AscendC::TPipe* pipe)
+        GM_ADDR indptrData, GM_ADDR indicesData, uint32_t numDstRows,
+        uint32_t numSrcRows, uint32_t featureDim, uint32_t nonZeroCount,
+        uint32_t ubBytes, uint32_t hasNan, AscendC::TPipe* pipe)
     {
-        Init(featureData, outputData, indptrData, indicesData, rowSplitData,
+        Init(featureData, outputData, indptrData, indicesData,
              numDstRows, numSrcRows, featureDim, nonZeroCount, 1, ubBytes,
              hasNan, pipe);
     }
 
     __aicore__ inline void Init(GM_ADDR featureData, GM_ADDR outputData,
-        GM_ADDR indptrData, GM_ADDR indicesData, GM_ADDR rowSplitData,
-        uint32_t numDstRows, uint32_t numSrcRows, uint32_t featureDim,
-        uint32_t nonZeroCount, uint32_t batches, uint32_t ubBytes,
-        uint32_t hasNan, AscendC::TPipe* pipe)
+        GM_ADDR indptrData, GM_ADDR indicesData, uint32_t numDstRows,
+        uint32_t numSrcRows, uint32_t featureDim, uint32_t nonZeroCount,
+        uint32_t batches, uint32_t ubBytes, uint32_t hasNan,
+        AscendC::TPipe* pipe)
     {
         M = numDstRows;
         K = numSrcRows;
@@ -266,7 +262,7 @@ public:
         this->hasNan = hasNan;
         startRow = 0;
         localRowCount = 0;
-        if (IsInvalidTiling(ubBytes) || !InitWorkRange(rowSplitData)) return;
+        if (IsInvalidTiling(ubBytes) || !InitWorkRange()) return;
         InitGlobalBuffers(featureData, outputData, indptrData, indicesData);
         InitLocalBuffers(ubBytes, pipe);
     }
@@ -293,13 +289,14 @@ private:
                M > 0xffffffffU / rowElements || M == 0xffffffffU;
     }
 
-    __aicore__ inline bool InitWorkRange(GM_ADDR rowSplitData)
+    __aicore__ inline bool InitWorkRange()
     {
         uint32_t block = AscendC::GetBlockIdx();
         uint32_t blocks = AscendC::GetBlockNum();
-        rowSplitGm.SetGlobalBuffer((__gm__ uint32_t*)rowSplitData, blocks + 1);
-        startRow = rowSplitGm.GetValue(block);
-        uint32_t endRow = rowSplitGm.GetValue(block + 1);
+        startRow = (blocks > 0)
+            ? static_cast<uint64_t>(M) * block / blocks : 0;
+        uint32_t endRow = (blocks > 0)
+            ? static_cast<uint64_t>(M) * (block + 1) / blocks : 0;
         if (endRow < startRow || endRow > M) return false;
         localRowCount = endRow - startRow;
         return true;
@@ -421,7 +418,7 @@ private:
     AscendC::TQue<AscendC::TPosition::VECIN, SPMM_BUFFER_NUM> featureQueue;
     AscendC::GlobalTensor<half> featureGm, outputGm;
     AscendC::GlobalTensor<uint16_t> featureBitsGm;
-    AscendC::GlobalTensor<uint32_t> indptrGm, indicesGm, rowSplitGm;
+    AscendC::GlobalTensor<uint32_t> indptrGm, indicesGm;
 };
 
 template <SpmmReduce Reduce>
@@ -438,7 +435,7 @@ using BspmmCopyLhsKernel = SpmmCopyLhsKernel<Reduce>;
 #define OPSGNN_DEFINE_SPMM_KERNEL(functionName, reduceKind)                 \
 extern "C" __global__ __aicore__ void functionName(                       \
     GM_ADDR featureData, GM_ADDR outputData, GM_ADDR indptrData,           \
-    GM_ADDR indicesData, GM_ADDR rowSplitData, uint32_t numDstRows,        \
+    GM_ADDR indicesData, uint32_t numDstRows,                              \
     uint32_t numSrcRows, uint32_t featureDim, uint32_t nonZeroCount,       \
     uint32_t ubBytes, uint32_t hasNan)                                     \
 {                                                                          \
@@ -446,7 +443,7 @@ extern "C" __global__ __aicore__ void functionName(                       \
     AscendC::TPipe pipe;                                                   \
     ops_gnn::sparse::SpmmCopyLhsKernel<reduceKind> processor;              \
     processor.Init(featureData, outputData, indptrData, indicesData,       \
-                   rowSplitData, numDstRows, numSrcRows, featureDim,       \
+                   numDstRows, numSrcRows, featureDim,                     \
                    nonZeroCount, ubBytes, hasNan, &pipe);                  \
     processor.Process();                                                   \
 }
@@ -454,7 +451,7 @@ extern "C" __global__ __aicore__ void functionName(                       \
 #define OPSGNN_DEFINE_BSPMM_KERNEL(functionName, reduceKind)               \
 extern "C" __global__ __aicore__ void functionName(                       \
     GM_ADDR featureData, GM_ADDR outputData, GM_ADDR indptrData,           \
-    GM_ADDR indicesData, GM_ADDR rowSplitData, uint32_t numDstRows,        \
+    GM_ADDR indicesData, uint32_t numDstRows,                              \
     uint32_t numSrcRows, uint32_t featureDim, uint32_t nonZeroCount,       \
     uint32_t batchCount, uint32_t ubBytes, uint32_t hasNan)                \
 {                                                                          \
@@ -462,7 +459,7 @@ extern "C" __global__ __aicore__ void functionName(                       \
     AscendC::TPipe pipe;                                                   \
     ops_gnn::sparse::BspmmCopyLhsKernel<reduceKind> processor;             \
     processor.Init(featureData, outputData, indptrData, indicesData,       \
-                   rowSplitData, numDstRows, numSrcRows, featureDim,       \
+                   numDstRows, numSrcRows, featureDim,                     \
                    nonZeroCount, batchCount, ubBytes, hasNan, &pipe);      \
     processor.Process();                                                   \
 }

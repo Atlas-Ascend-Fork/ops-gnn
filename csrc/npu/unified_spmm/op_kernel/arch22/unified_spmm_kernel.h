@@ -22,7 +22,7 @@ template <typename DType>
 class UnifiedSpmmKernel {
 public:
     __aicore__ inline void Init(GM_ADDR featureData, GM_ADDR outputData,
-        GM_ADDR indptrData, GM_ADDR indicesData, GM_ADDR rowSplitData,
+        GM_ADDR indptrData, GM_ADDR indicesData,
         const __gm__ UnifiedSpmmTilingData* tiling, AscendC::TPipe* pipe)
     {
         M = tiling->numDstRows;
@@ -37,7 +37,7 @@ public:
         localRowCount = 0;
 
         uint32_t ubBytes = tiling->ubBytes;
-        if (IsInvalidTiling(ubBytes) || !InitWorkRange(rowSplitData)) return;
+        if (IsInvalidTiling(ubBytes) || !InitWorkRange()) return;
         InitGlobalBuffers(featureData, outputData, indptrData, indicesData);
         InitLocalBuffers(ubBytes, pipe);
     }
@@ -67,13 +67,14 @@ private:
                M == 0xffffffffU;
     }
 
-    __aicore__ inline bool InitWorkRange(GM_ADDR rowSplitData)
+    __aicore__ inline bool InitWorkRange()
     {
         uint32_t blockIdx = AscendC::GetBlockIdx();
         uint32_t blockNum = AscendC::GetBlockNum();
-        rowSplitGm.SetGlobalBuffer((__gm__ uint32_t*)rowSplitData, blockNum + 1);
-        startRow = rowSplitGm.GetValue(blockIdx);
-        uint32_t endRow = rowSplitGm.GetValue(blockIdx + 1);
+        startRow = (blockNum > 0)
+            ? static_cast<uint64_t>(M) * blockIdx / blockNum : 0;
+        uint32_t endRow = (blockNum > 0)
+            ? static_cast<uint64_t>(M) * (blockIdx + 1) / blockNum : 0;
         if (endRow < startRow || endRow > M) return false;
         localRowCount = endRow - startRow;
         return true;
@@ -285,12 +286,12 @@ private:
     AscendC::GlobalTensor<DType> featureGm, outputGm;
     AscendC::GlobalTensor<uint16_t> featureBits16Gm;
     AscendC::GlobalTensor<uint32_t> featureBits32Gm;
-    AscendC::GlobalTensor<uint32_t> indptrGm, indicesGm, rowSplitGm;
+    AscendC::GlobalTensor<uint32_t> indptrGm, indicesGm;
 };
 
 extern "C" __global__ __aicore__ void unified_spmm(GM_ADDR featureData,
     GM_ADDR outputData, GM_ADDR indptrData, GM_ADDR indicesData,
-    GM_ADDR rowSplitData, GM_ADDR tilingData)
+    GM_ADDR tilingData)
 {
     KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
     AscendC::TPipe pipe;
@@ -299,12 +300,12 @@ extern "C" __global__ __aicore__ void unified_spmm(GM_ADDR featureData,
     if (tiling->dtype == UNIFIED_SPMM_DTYPE_FP32) {
         UnifiedSpmmKernel<float> processor;
         processor.Init(featureData, outputData, indptrData, indicesData,
-                       rowSplitData, tiling, &pipe);
+                       tiling, &pipe);
         processor.Process();
     } else {
         UnifiedSpmmKernel<half> processor;
         processor.Init(featureData, outputData, indptrData, indicesData,
-                       rowSplitData, tiling, &pipe);
+                       tiling, &pipe);
         processor.Process();
     }
 }

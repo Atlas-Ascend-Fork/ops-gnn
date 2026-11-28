@@ -15,6 +15,6 @@
 namespace opsgnn {
 
 void UnifiedSpmm(uint32_t blocks, aclrtStream stream, void* x, void* out,
-                 void* ptr, void* idx, void* split, void* tiling);
+                 void* ptr, void* idx, void* tiling);
 
 }  // namespace opsgnn

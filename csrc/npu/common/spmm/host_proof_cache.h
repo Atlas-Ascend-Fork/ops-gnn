@@ -119,14 +119,31 @@ template <typename Key, typename Entry, typename Compare = std::less<Key>>
 struct ProofCache {
     std::mutex mutex;
     std::map<Key, Entry, Compare> entries;
+    size_t cachedBytes = 0;
 
     // The caller holds mutex, including the publication-generation check.
     void StoreLocked(const Key& key, Entry entry)
     {
-        if (entries.find(key) == entries.end() && entries.size() >= kSpmmProofCacheEntries) {
+        StoreLocked(key, std::move(entry), 0, [](const Entry&) { return size_t{0}; });
+    }
+
+    template <typename EntryBytes>
+    void StoreLocked(const Key& key, Entry entry, size_t budget, EntryBytes entryBytes)
+    {
+        const size_t bytes = entryBytes(entry);
+        const auto previous = entries.find(key);
+        if (previous != entries.end()) {
+            cachedBytes -= entryBytes(previous->second);
+            entries.erase(previous);
+        }
+        if (bytes > budget) return;
+        while (!entries.empty() &&
+               (entries.size() >= kSpmmProofCacheEntries || cachedBytes > budget - bytes)) {
+            cachedBytes -= entryBytes(entries.begin()->second);
             entries.erase(entries.begin());
         }
-        entries.insert_or_assign(key, std::move(entry));
+        entries.emplace(key, std::move(entry));
+        cachedBytes += bytes;
     }
 };
 
@@ -239,6 +256,49 @@ struct SpmmCsrFacts {
     bool nondecreasing;
     bool indexRange;
 };
+
+// int64 CSR components are converted to int32 at most once per tensor
+// identity and version: the arch22 kernels read int32 scalars from GM with
+// half the traffic of int64 values, and steady-state calls no longer pay for
+// per-call conversion kernels. Entries hold strong references to converted
+// copies, so the cache is also bounded by total cached bytes.
+constexpr size_t kSpmmCsrConvertCacheBytes = 256UL << 20;
+
+inline at::Tensor CachedCsrInt32(const at::Tensor& tensor)
+{
+    if (tensor.scalar_type() == at::kInt) return tensor.contiguous();
+    SpmmProofScope scope;
+    using namespace spmm_proof_detail;
+    struct Entry {
+        TensorStamp source;
+        uint64_t epoch;
+        at::Tensor converted;
+        size_t bytes;
+    };
+    static ProofCache<const c10::TensorImpl*, Entry> cache;
+    const auto* identity = tensor.unsafeGetTensorImpl();
+    const auto epoch = mutationEpoch.load(std::memory_order_acquire);
+    const TensorStamp source(tensor);
+    if (source.version >= 0 && CanReuse(epoch)) {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        const auto found = cache.entries.find(identity);
+        if (found != cache.entries.end() && found->second.epoch == epoch &&
+            found->second.source.Matches(tensor) && CanReuse(epoch)) {
+            return found->second.converted;
+        }
+    }
+    at::Tensor converted = tensor.to(at::kInt).contiguous();
+    if (source.Matches(tensor) && CanReuse(epoch)) {
+        const size_t bytes =
+            static_cast<size_t>(converted.numel()) * sizeof(int32_t);
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (CanReuse(epoch)) {
+            cache.StoreLocked(identity, Entry{source, epoch, converted, bytes},
+                              kSpmmCsrConvertCacheBytes, [](const Entry& value) { return value.bytes; });
+        }
+    }
+    return converted;
+}
 
 inline SpmmCsrFacts CachedSpmmCsrFacts(const at::Tensor& indptr, const at::Tensor& indices,
                                      int64_t rows, int64_t sources, int64_t edges,

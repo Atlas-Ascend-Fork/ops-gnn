@@ -145,11 +145,8 @@ torch::Tensor UnifiedSpmmCsr(const torch::Tensor& indptr, const torch::Tensor& i
     uint32_t ubBytes = CheckLimitsAndUb(m, k, n, nnz, batches,
                                         x.element_size(), blocks);
 
-    auto split = torch::arange(static_cast<int64_t>(blocks) + 1,
-                               indptr.options().dtype(at::kLong));
-    split = at::floor_divide(split * m, blocks).to(at::kInt);
-    auto ptr = indptr.to(at::kInt).contiguous();
-    auto idx = indices.to(at::kInt).contiguous();
+    auto ptr = ops_gnn::sparse::CachedCsrInt32(indptr);
+    auto idx = ops_gnn::sparse::CachedCsrInt32(indices);
     auto features = x.contiguous();
     uint32_t dtype = x.scalar_type() == at::kFloat ?
                      UNIFIED_SPMM_DTYPE_FP32 : UNIFIED_SPMM_DTYPE_FP16;
@@ -163,7 +160,7 @@ torch::Tensor UnifiedSpmmCsr(const torch::Tensor& indptr, const torch::Tensor& i
     auto tiling = torch::tensor(hostTiling, torch::TensorOptions().dtype(at::kInt)).to(x.device());
     auto stream = c10_npu::getCurrentNPUStream(x.get_device()).stream();
     UnifiedSpmm(blocks, stream, features.data_ptr(), result.data_ptr(), ptr.data_ptr(),
-                      idx.data_ptr(), split.data_ptr(), tiling.data_ptr());
+                      idx.data_ptr(), tiling.data_ptr());
     return result;
 }
 
