@@ -1569,6 +1569,35 @@ copied = sddmm_csr(ptr, idx, lhs, None, op="copy_lhs", lhs_target="v")
 
 测试位于 `test/sddmm_csr/arch22/`。
 
+### csr_row_wise_sampling_biased — 按 tag 分桶的偏置 CSR 行采样
+
+```python
+ops_gnn.csr_row_wise_sampling_biased(
+    indptr, indices, rows, num_samples, tag_offset, bias,
+    replace=False, data=None, seed=None
+) -> (row, col, data)
+```
+
+对应 DGL `CSRRowWiseSamplingBiased`：`tag_offset` 形状为
+`[num_nodes, num_tags + 1]`，把每行的边窗口切成 `num_tags` 个桶；每次抽样先按
+`剩余边数 * bias[桶]` 选桶，再在桶内均匀选边。`bias <= 0`（负数/NaN 会被 clamp 为 0）
+的桶不会被选中。
+
+- `bias`：float32/float64，负数与 NaN 归零后转 float32。
+- `num_samples`：`-1` 选所有正 bias 边，`0` 空结果，其余为 fanout。
+- `replace`：是否允许重复采样；`data` 可选，提供时返回 CSR data 值，否则返回全局边 id。
+- 越界 seed 行按空行处理；`seed` 固定时可复现。
+- 仅 arch22 前向，不支持 autograd、异构图、3D/batched。
+
+```python
+from ops_gnn import csr_row_wise_sampling_biased
+
+row, col, edge = csr_row_wise_sampling_biased(
+    indptr, indices, seeds, 8, tag_offset, bias, replace=False, seed=42)
+```
+
+测试位于 `test/csr_row_wise_sampling_biased/arch22/`。
+
 ### csr_row_wise_topk — CSR 行 top-k 选择
 
 ```python

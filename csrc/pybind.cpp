@@ -31,6 +31,7 @@
 #include "common/spmm/host_proof_cache.h"
 #include "coalesce/op_host/coalesce.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
+#include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
 #include "csr_row_wise_per_etype_sampling_uniform/op_host/csr_row_wise_per_etype_sampling_uniform.h"
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
@@ -313,6 +314,17 @@ void BindCsrRowWiseSampling(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+void BindCsrRowWiseSamplingBiased(py::module_& m)
+{
+    m.def("csr_row_wise_sampling_biased", &opsgnn::CsrRowWiseSamplingBiased,
+          py::arg("indptr"), py::arg("indices"), py::arg("rows"),
+          py::arg("num_samples"), py::arg("tag_offset"), py::arg("bias"),
+          py::arg("replace") = false, py::arg("data") = py::none(),
+          py::arg("seed") = 0,
+          "Biased CSR row-wise sampling on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindPerEtypeUniformSampling(py::module_& m)
 {
     m.def("csr_row_wise_per_etype_sampling_uniform",
@@ -385,6 +397,7 @@ void BindArch22(py::module_& m)
     BindArch22Sampling(m);
     BindArch22SpmmFamily(m);
     BindCsrRowWiseSampling(m);
+    BindCsrRowWiseSamplingBiased(m);
     BindCsrRowWiseTopk(m);
     BindPerEtypeUniformSampling(m);
     BindCoalesce(m);

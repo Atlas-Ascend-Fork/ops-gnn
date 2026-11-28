@@ -1695,6 +1695,40 @@ copied = sddmm_csr(ptr, idx, lhs, None, op="copy_lhs", lhs_target="v")
 
 Tests live in `test/sddmm_csr/arch22/`.
 
+### csr_row_wise_sampling_biased — Tag-bucketed Biased CSR Row Sampling
+
+```python
+ops_gnn.csr_row_wise_sampling_biased(
+    indptr, indices, rows, num_samples, tag_offset, bias,
+    replace=False, data=None, seed=None
+) -> (row, col, data)
+```
+
+DGL ``CSRRowWiseSamplingBiased`` parity. ``tag_offset`` has shape
+``[num_nodes, num_tags + 1]`` and splits each row's edge window into ``num_tags``
+buckets; each draw picks a bucket with probability proportional to
+``remaining_edges * bias[bucket]`` and then an edge uniformly inside it. Buckets
+with ``bias <= 0`` (negative/NaN clamped to zero) are never picked.
+
+- ``bias``: float32/float64; negatives and NaN are clamped to zero and cast to
+  float32.
+- ``num_samples``: ``-1`` selects every positive-bias edge, ``0`` returns an
+  empty result, anything else is the fanout.
+- ``replace``: whether duplicates are allowed; ``data`` is optional (CSR data
+  value when supplied, otherwise the global edge id).
+- Out-of-range seed rows are empty; a fixed ``seed`` makes the result
+  reproducible.
+- Forward-only on arch22; no autograd, heterogeneous graph or 3D/batched input.
+
+```python
+from ops_gnn import csr_row_wise_sampling_biased
+
+row, col, edge = csr_row_wise_sampling_biased(
+    indptr, indices, seeds, 8, tag_offset, bias, replace=False, seed=42)
+```
+
+Tests live in `test/csr_row_wise_sampling_biased/arch22/`.
+
 ### csr_row_wise_topk — CSR Row-wise Top-k Selection
 
 ```python
