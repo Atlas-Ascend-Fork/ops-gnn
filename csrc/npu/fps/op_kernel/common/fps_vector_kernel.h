@@ -391,6 +391,7 @@ private:
         DataCopyPad(distGm[offset], nearestLocal, copyParams);
         SetFlag<HardEvent::MTE3_MTE2>(EVENT_ID0);
         WaitFlag<HardEvent::MTE3_MTE2>(EVENT_ID0);
+        SetFlag<HardEvent::MTE3_V>(EVENT_ID2);
     }
 
     __aicore__ inline uint32_t ReadReduceResult(T& value)
@@ -458,6 +459,9 @@ private:
                 const uint64_t remaining = pointCount - pieceOffset;
                 const uint32_t count = static_cast<uint32_t>(
                     remaining < tilePoints ? remaining : tilePoints);
+                if (sample != outStart + 1 || pieceOffset != 0) {
+                    WaitFlag<HardEvent::MTE3_V>(EVENT_ID2);
+                }
                 if (sample == outStart + 1) {
                     InitNearest(count);
                 } else {
@@ -480,6 +484,7 @@ private:
             center = srcStart + bestIndex;
             WriteInt64(outBitsGm, sample, center);
         }
+        WaitFlag<HardEvent::MTE3_V>(EVENT_ID2);
     }
 
     GlobalTensor<T> srcGm;
