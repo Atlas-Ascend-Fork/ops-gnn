@@ -427,3 +427,29 @@ def test_zero_nodes_empty_edges_remain_valid(device, num_nodes):
     assert result.shape == (0,)
     assert result.dtype == torch.long
     assert result.device == row.device
+
+
+@pytest.mark.parametrize("device", ["cpu", "npu"])
+@pytest.mark.parametrize("alias_kind", ["set", "data", "view"])
+@pytest.mark.parametrize("weighted", [False, True])
+def test_inferred_nodes_follow_storage_alias_writes(device, alias_kind, weighted):
+    if device == "npu":
+        _npu_or_skip()
+    row = torch.tensor([0, 1], dtype=torch.long, device=device)
+    col = torch.tensor([1, 0], dtype=torch.long, device=device)
+    weight = torch.ones(2, device=device) if weighted else None
+    if alias_kind == "set":
+        row_alias = torch.empty(0, dtype=torch.long, device=device).set_(row)
+        col_alias = torch.empty(0, dtype=torch.long, device=device).set_(col)
+    elif alias_kind == "data":
+        row_alias, col_alias = row.data, col.data
+    else:
+        row_alias, col_alias = row.view(-1), col.view(-1)
+    for offset in (0, 2, 0):
+        row_alias.copy_(torch.tensor([offset, offset + 1], device=device))
+        col_alias.copy_(torch.tensor([offset + 1, offset], device=device))
+        torch.manual_seed(42)
+        expected = reference_graclus_cluster(row.cpu(), col.cpu(), None if weight is None else weight.cpu())
+        torch.manual_seed(42)
+        actual = ops_gnn.graclus_cluster(row, col, weight)
+        torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)

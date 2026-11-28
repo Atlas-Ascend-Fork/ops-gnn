@@ -40,21 +40,26 @@ class _TensorIdentity:
 
     Object ids and storage addresses can be reused by unrelated tensors after
     the originals are freed, so a cache hit is only valid when the lookup
-    tensors are the very objects this entry was created with.
+    tensors are the very objects this entry was created with. A None weight
+    participates as the literal None object.
     """
 
     __slots__ = ("row_ref", "col_ref", "weight_ref")
 
-    def __init__(self, row: Tensor, col: Tensor, weight: Tensor) -> None:
+    def __init__(self, row: Tensor, col: Tensor, weight: Optional[Tensor]) -> None:
         self.row_ref = weakref.ref(row)
         self.col_ref = weakref.ref(col)
-        self.weight_ref = weakref.ref(weight)
+        self.weight_ref = weakref.ref(weight) if weight is not None else None
 
-    def matches(self, row: Tensor, col: Tensor, weight: Tensor) -> bool:
+    def matches(self, row: Tensor, col: Tensor, weight: Optional[Tensor]) -> bool:
+        if self.weight_ref is None:
+            weight_match = weight is None
+        else:
+            weight_match = self.weight_ref() is weight
         return (
             self.row_ref() is row
             and self.col_ref() is col
-            and self.weight_ref() is weight
+            and weight_match
         )
 
 
@@ -362,7 +367,19 @@ def graclus_cluster(row: Tensor, col: Tensor, weight: OptTensor = None, num_node
     Greedy graph clustering compatible with torch_cluster.graclus_cluster.
     """
     _validate_inputs(row, col, weight, num_nodes)
-    node_count = _maybe_num_nodes(row, col, num_nodes)
+    # Independent storage aliases need not share version counters. Infer from
+    # current contents, combining bounds validation into one host transfer.
+    # Weighted CSR hits already have a bounds proof; keep their existing
+    # single maximum transfer rather than repeating minimum reductions.
+    inferred_bounds = num_nodes is None and row.numel() != 0 and weight is None
+    if inferred_bounds:
+        minimum, maximum = torch.stack((torch.minimum(row.min(), col.min()),
+                                        torch.maximum(row.max(), col.max()))).cpu().tolist()
+        if minimum < 0:
+            raise ValueError("row and col indices must be within [0, num_nodes)")
+        node_count = int(maximum) + 1
+    else:
+        node_count = _maybe_num_nodes(row, col, num_nodes)
     if node_count == 0:
         _check_index_bounds(row, col, node_count)
         return torch.empty(0, dtype=torch.long, device=row.device)
@@ -370,7 +387,7 @@ def graclus_cluster(row: Tensor, col: Tensor, weight: OptTensor = None, num_node
         raise TypeError("weight supports float16, bfloat16, float32, and float64")
     cache_key = _make_cache_key(row, col, weight, node_count)
     cached = _cache_get(cache_key, row, col, weight)
-    if cached is None:
+    if cached is None and not inferred_bounds:
         _check_index_bounds(row, col, node_count)
     context = _RunContext(row, col, weight, node_count, cache_key)
     use_npu_kernel = row.device.type == "npu" and (weight is None or weight.dtype != torch.float64)
