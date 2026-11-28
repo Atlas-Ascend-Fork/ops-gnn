@@ -729,6 +729,17 @@ class TestTC13GeneralShapes:
         src = _source((index.numel(), channels), dtype)
         _run(npu_api, src, index, reduce=reduce, options=RunOptions(dim_size=len(counts)))
 
+    @pytest.mark.parametrize("dtype", FLOATS)
+    def test_row_interval_boundaries_and_empty_labels(self, npu_api, dtype):
+        for counts, channels in (([0, 1, 3, 0, 33, 0], 64),
+                                 ([0, 1, 3, 0, 17, 31, 65, 129, 257, 0], 32),
+                                 ([0, 257, 0, 257, 0], 128)):
+            index = torch.arange(len(counts)).repeat_interleave(torch.tensor(counts))
+            source = (torch.arange(index.numel() * channels) % 31 + 1).reshape(-1, channels).to(dtype)
+            for reduce in ("sum", "mean", "min", "max"):
+                src = -source if reduce == "max" else source
+                _run(npu_api, src, index, reduce=reduce, options=RunOptions(dim_size=len(counts)))
+
     @pytest.mark.parametrize("dtype", (torch.float16, torch.float32, torch.int32, torch.int64))
     @pytest.mark.parametrize("reduce", ("sum", "mean", "min", "max"))
     @pytest.mark.parametrize("shape", ((2, 32), (16, 32), (32, 128)))
@@ -944,6 +955,29 @@ class TestTC18NoncontiguousIndex:
     @pytest.mark.parametrize("reduce", REDUCES)
     def test_noncontiguous_index(self, npu_api, dtype, reduce):
         _run_view_case(npu_api, dtype, reduce, index_layout="strided")
+
+
+@pytest.mark.parametrize("features", [64, 4096])
+@pytest.mark.parametrize("reduce", ["sum", "mean", "min", "max"])
+def test_wide_high_magnitude_segments_fit_ub(npu_api, features, reduce):
+    src = torch.zeros((4, features), dtype=torch.float32)
+    src[1], src[2], src[3] = 1e8, -1e8, 1
+    _run(npu_api, src, torch.tensor([0, 1, 1, 2]), reduce)
+
+
+@pytest.mark.parametrize("reduce", ["sum", "mean"])
+def test_ordered_segments_preserve_cancellation(npu_api, reduce):
+    src = torch.zeros((128, 64), dtype=torch.float32)
+    src[1], src[2], src[3] = 1e8, -1e8, 1
+    index = torch.tensor([0] + [1] * 126 + [2])
+    _run(npu_api, src, index, reduce)
+
+
+def test_ordered_fp16_mean_narrows_before_division(npu_api):
+    src = torch.zeros((4, 64), dtype=torch.float16)
+    src[1:3] = 65504
+    actual = _run(npu_api, src, torch.tensor([0, 1, 1, 2]), "mean")
+    assert torch.isposinf(actual.cpu()[1]).all()
 
 
 class TestStreamRegression:

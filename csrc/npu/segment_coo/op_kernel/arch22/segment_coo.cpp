@@ -1407,8 +1407,8 @@ void SegmentCooRepairExtrema(void *src, void *index, void *out, void *arg, void 
 
 // CPU entry point compiled by Ascend C for the kernel launch syntax.
 // Arithmetic planning is complete before this function is queued.
-void SegmentCoo(void *src, int64_t *index, void *out, int64_t *arg, int64_t *initialRaw, const SegmentCooPlan &plan,
-                aclrtStream stream) {
+void SegmentCoo(void *src, int64_t *index, void *out, int64_t *arg, int64_t *initialRaw, void *ws,
+                const SegmentCooPlan &plan, aclrtStream stream) {
     const auto &t = plan.tiling;
     if (!t.usedBlockNum)
         return;
@@ -1416,6 +1416,11 @@ void SegmentCoo(void *src, int64_t *index, void *out, int64_t *arg, int64_t *ini
         auto ordered = t;
         ordered.usedBlockNum = plan.availableBlocks;
         SegmentCooRepairExtrema(src, index, out, arg, initialRaw, ordered, stream);
+        return;
+    }
+    if (t.sourceFlags & kRowIntervalSplit) {
+        LaunchSegmentCooRowSplit(src, index, out, ws, t, stream);
+        LaunchSegmentCooRowMerge(index, out, ws, t, stream);
         return;
     }
     if (plan.path == SegmentKernelPath::Int32Batch) {

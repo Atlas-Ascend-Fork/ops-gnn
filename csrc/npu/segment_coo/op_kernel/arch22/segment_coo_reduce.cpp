@@ -31,7 +31,8 @@ template <typename T, SegmentReduce Reduce, bool HasArg> class SegmentReduceDevi
     using Work = typename std::conditional<Floating, float, int32_t>::type;
 
   public:
-    __aicore__ inline void Init(GM_ADDR src, GM_ADDR index, GM_ADDR out, GM_ADDR arg, const SegmentTilingData &t) {
+    __aicore__ inline void Init(GM_ADDR src, GM_ADDR index, GM_ADDR out, GM_ADDR arg, const SegmentTilingData &t,
+                                GM_ADDR ws = nullptr) {
         t_ = &t;
         // Finite FP16 values are exact FP32 multiples of 2^-24. With at
         // most 2^32 source rows their absolute sum is below 2^48, leaving
@@ -45,6 +46,14 @@ template <typename T, SegmentReduce Reduce, bool HasArg> class SegmentReduceDevi
         src_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(src), t.srcNumel);
         index_.SetGlobalBuffer(reinterpret_cast<__gm__ int64_t *>(index), t.indexNumel);
         out_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(out), t.outNumel);
+        if (ws) {
+            wsValues_.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(ws),
+                                      2 * static_cast<uint64_t>(t.usedBlockNum) * Kpad(t));
+            wsMeta_.SetGlobalBuffer(reinterpret_cast<__gm__ int64_t *>(
+                                        ws + 2ULL * t.usedBlockNum * Kpad(t) * sizeof(float)),
+                                    8ULL * t.usedBlockNum);
+            pipe_.InitBuffer(metaBuf_, 8 * sizeof(int64_t));
+        }
         if constexpr (HasArg)
             arg_.SetGlobalBuffer(reinterpret_cast<__gm__ int64_t *>(arg), t.outNumel);
         const uint32_t k = t.tileK;
@@ -110,7 +119,59 @@ template <typename T, SegmentReduce Reduce, bool HasArg> class SegmentReduceDevi
         }
     }
 
+    __aicore__ inline void ProcessSplit() {
+        const uint64_t p0 = (t_->usedBlockNum > 0)
+                                ? (static_cast<uint64_t>(GetBlockIdx()) * t_->M) / t_->usedBlockNum : 0;
+        const uint64_t p1 = (t_->usedBlockNum > 0)
+                                ? (static_cast<uint64_t>(GetBlockIdx() + 1) * t_->M) / t_->usedBlockNum : 0;
+        if (p0 >= p1)
+            return;
+        auto meta = metaBuf_.Get<int64_t>();
+        for (uint64_t r = 0; r < 8; ++r)
+            meta.SetValue(r, -1);
+        uint64_t s = GetBlockIdx() == 0 ? 0 : static_cast<uint64_t>(index_.GetValue(p0 * t_->indexRowStride));
+        for (; s < t_->nSegments; ++s) {
+            uint64_t first = 0, last = 0;
+            Bounds(0, s, first, last);
+            if (first >= p1) {
+                ProcessEmptyBoundary(s, p1);
+                break;
+            }
+            // Preserve the writer for empty segments exactly at p0.
+            if (last < p0) {
+                for (uint64_t col = 0; col < t_->K; col += t_->tileK)
+                    ProcessTile(s, col);
+                continue;
+            }
+            const uint64_t lo = first > p0 ? first : p0;
+            const uint64_t hi = last < p1 ? last : p1;
+            if (lo == first && hi == last) {
+                for (uint64_t col = 0; col < t_->K; col += t_->tileK)
+                    ProcessTile(s, col);
+                continue;
+            }
+            const uint32_t slot = (first <= p0) ? 0U : 1U;
+            RecordCrossing(s, first, last, slot);
+            for (uint64_t col = 0; col < t_->K; col += t_->tileK)
+                ProcessPartial(s, col, lo, hi, slot);
+        }
+        // DMA makes metadata visible to the merge kernel.
+        SyncEvent<HardEvent::S_MTE3>(smte3_);
+        DataCopyPad(wsMeta_[static_cast<uint64_t>(GetBlockIdx()) * 8], metaBuf_.Get<int64_t>(), {1, 64, 0, 0, 0});
+    }
+
   private:
+    __aicore__ inline void ProcessEmptyBoundary(uint64_t segment, uint64_t position) {
+        for (; segment < t_->nSegments; ++segment) {
+            uint64_t first = 0, last = 0;
+            Bounds(0, segment, first, last);
+            if (first != last || first != position)
+                break;
+            for (uint64_t col = 0; col < t_->K; col += t_->tileK)
+                ProcessTile(segment, col);
+        }
+    }
+
     __aicore__ inline void ProcessUnit(uint64_t unit) {
         if (t_->outputGroup == 1) {
             if constexpr (BatchType) {
@@ -142,6 +203,16 @@ template <typename T, SegmentReduce Reduce, bool HasArg> class SegmentReduceDevi
   private:
     __aicore__ static inline uint64_t Min64(uint64_t a, uint64_t b) {
         return a < b ? a : b;
+    }
+    __aicore__ static inline uint64_t Kpad(const SegmentTilingData &t) {
+        return (t.K + 7) / 8 * 8;
+    }
+    __aicore__ inline void RecordCrossing(uint64_t seg, uint64_t first, uint64_t last, uint32_t slot) {
+        const uint64_t base = slot * 3;
+        auto meta = metaBuf_.Get<int64_t>();
+        meta.SetValue(base, static_cast<int64_t>(seg));
+        meta.SetValue(base + 1, static_cast<int64_t>(first));
+        meta.SetValue(base + 2, static_cast<int64_t>(last));
     }
     // CPU torch_scatter 2.1.2 divides the wrapped source-dtype numerator
     // by a source-dtype count, using C++ truncation toward zero.
@@ -1385,11 +1456,76 @@ template <typename T, SegmentReduce Reduce, bool HasArg> class SegmentReduceDevi
             StoreArg(tile.output, tile.first, tile.rows, tile.valid, tile.width, tile.wide);
         StoreValue(tile.output, tile.rows, tile.valid, tile.width);
     }
+
+    // Unscaled partials can overflow before the final mean division.
+    __aicore__ inline void ProcessPartial(uint64_t task, uint64_t col, uint64_t lo, uint64_t hi, uint32_t slot) {
+        if constexpr (Compensated) {
+            if (OrderedFloat()) {
+                ProcessOrderedPartial(task, col, lo, hi, slot);
+                return;
+            }
+        }
+        const auto tile = DescribeTile(task, col);
+        InitializeTile(tile);
+        const uint64_t base = lo - tile.first;
+        const uint64_t end = hi - tile.first;
+        bool firstTile = true;
+        for (uint64_t rowBase = base; rowBase < end; rowBase += t_->tileRows) {
+            const uint32_t count = static_cast<uint32_t>(Min64(t_->tileRows, end - rowBase));
+            LoadRows((tile.batch * t_->M + tile.first + rowBase) * t_->K + col, count, tile.valid, tile.width);
+            auto work = WorkRows(count, tile.width);
+            SanitizeExtremeRows(work, count * tile.width);
+            auto acc = accBuf_.Get<Work>();
+            if constexpr (Compensated) {
+                ScaleCompensatedRows(work, count * tile.width);
+                CompensatedTree(work, count, tile.width, firstTile);
+            } else {
+                Tree(work, count, tile.width);
+                Combine(acc, acc, work, tile.width);
+            }
+            SyncEvent<HardEvent::V_MTE2>(vmte2_);
+            firstTile = false;
+        }
+        StorePartial(slot, col, tile.valid, tile.width);
+    }
+    __aicore__ inline void ProcessOrderedPartial(uint64_t task, uint64_t col, uint64_t lo, uint64_t hi, uint32_t slot) {
+        const auto tile = DescribeTile(task, col);
+        auto acc = accBuf_.Get<float>();
+        Duplicate(acc, 0.0f, tile.width);
+        PipeBarrier<PIPE_V>();
+        for (uint64_t row = lo; row < hi; row += t_->tileRows) {
+            const uint32_t count = static_cast<uint32_t>(Min64(t_->tileRows, hi - row));
+            LoadRows((tile.batch * t_->M + row) * t_->K + col, count, tile.valid, tile.width);
+            OrderedRows(WorkRows(count, tile.width), count, tile.width);
+            SyncEvent<HardEvent::V_MTE2>(vmte2_);
+        }
+        StorePartial(slot, col, tile.valid, tile.width);
+    }
+    __aicore__ inline void StorePartial(uint32_t slot, uint64_t col, uint32_t valid, uint32_t width) {
+        auto acc = accBuf_.Get<Work>();
+        if constexpr (!Extreme) {
+            if (!OrderedFloat()) {
+                ClearNonfiniteResidual(acc, accCorrectionBuf_.Get<float>(), width);
+                Add(acc, acc, accCorrectionBuf_.Get<float>(), width);
+                PipeBarrier<PIPE_V>();
+                if (!boundedUnscaled_) {
+                    Muls(acc, acc, outputScale_, width);
+                    PipeBarrier<PIPE_V>();
+                }
+            }
+        }
+        SyncEvent<HardEvent::V_MTE3>(vmte3_);
+        DataCopyPad(wsValues_[(static_cast<uint64_t>(GetBlockIdx()) * 2 + slot) * Kpad(*t_) + col], acc,
+                    {1, valid * static_cast<uint32_t>(sizeof(float)), 0, 0, 0});
+        SyncEvent<HardEvent::MTE3_V>(mte3v_);
+    }
     const SegmentTilingData *t_ = nullptr;
     GlobalTensor<T> src_, out_;
     GlobalTensor<int64_t> index_, arg_;
+    GlobalTensor<float> wsValues_;
+    GlobalTensor<int64_t> wsMeta_;
     TPipe pipe_;
-    TBuf<TPosition::VECCALC> srcBuf_, workBuf_, accBuf_, outBuf_;
+    TBuf<TPosition::VECCALC> srcBuf_, workBuf_, accBuf_, outBuf_, metaBuf_;
     TBuf<TPosition::VECCALC> argFBuf_, arg64Buf_, maskBuf_, nanMaskBuf_;
     TBuf<TPosition::VECCALC> extremeScratchBuf_;
     TBuf<TPosition::VECCALC> correctionBuf_, sumScratchBuf_, zScratchBuf_, accCorrectionBuf_, finiteMaskBuf_;
@@ -1428,6 +1564,232 @@ void LaunchSegmentCooVector(void *src, int64_t *index, void *out, int64_t *arg, 
         case SEGMENT_COO_INT32:
             DispatchTyped<VectorReduction<int32_t>>(src, index, out, arg, tiling, stream);
             break;
+    }
+}
+
+namespace {
+template <typename T, SegmentReduce Reduce> class SegmentCooRowMerge {
+    static constexpr bool Extreme = Reduce == SegmentMin || Reduce == SegmentMax;
+
+  public:
+    __aicore__ inline void Init(GM_ADDR index, GM_ADDR out, GM_ADDR ws, const SegmentTilingData &t) {
+        t_ = &t;
+        kpad_ = (t.K + 7) / 8 * 8;
+        out_.SetGlobalBuffer(reinterpret_cast<__gm__ T *>(out), t.outNumel);
+        if (ws) {
+            wsValues_.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(ws),
+                                      2 * static_cast<uint64_t>(t.usedBlockNum) * kpad_);
+            wsMeta_.SetGlobalBuffer(reinterpret_cast<__gm__ int64_t *>(
+                                        ws + 2ULL * t.usedBlockNum * kpad_ * sizeof(float)),
+                                    8ULL * t.usedBlockNum);
+            pipe_.InitBuffer(metaBuf_, 8 * sizeof(int64_t));
+        }
+        const uint32_t k = t.tileK;
+        pipe_.InitBuffer(accBuf_, k * sizeof(float));
+        pipe_.InitBuffer(loadBuf_, 16 * k * sizeof(float));
+        pipe_.InitBuffer(denBuf_, k * sizeof(float));
+        pipe_.InitBuffer(outBuf_, k * sizeof(T));
+        if constexpr (Extreme)
+            pipe_.InitBuffer(maskBuf_, ((k + 7) / 8 + 31) / 32 * 32);
+        mte2v_ = static_cast<event_t>(pipe_.AllocEventID<HardEvent::MTE2_V>());
+        vmte3_ = static_cast<event_t>(pipe_.AllocEventID<HardEvent::V_MTE3>());
+        mte3v_ = static_cast<event_t>(pipe_.AllocEventID<HardEvent::MTE3_V>());
+        mte2s_ = static_cast<event_t>(pipe_.AllocEventID<HardEvent::MTE2_S>());
+        vmte2_ = static_cast<event_t>(pipe_.AllocEventID<HardEvent::V_MTE2>());
+    }
+
+    __aicore__ inline void Process() {
+        const uint64_t blk = static_cast<uint64_t>(GetBlockIdx());
+        DataCopy(metaBuf_.Get<int64_t>(), wsMeta_[blk * 8], 8);
+        SyncEvent<HardEvent::MTE2_S>(mte2s_);
+        auto meta = metaBuf_.Get<int64_t>();
+        for (uint64_t r = 0; r <= 1; ++r) {
+            const int64_t seg = meta.GetValue(r * 3);
+            if (seg < 0)
+                continue;
+            const uint64_t first = static_cast<uint64_t>(meta.GetValue(r * 3 + 1));
+            const uint64_t last = static_cast<uint64_t>(meta.GetValue(r * 3 + 2));
+            MergeSegment(static_cast<uint64_t>(seg), first, last, RowOwner(first), RowOwner(last - 1));
+        }
+    }
+
+  private:
+    __aicore__ static inline uint64_t Min64(uint64_t a, uint64_t b) {
+        return a < b ? a : b;
+    }
+    // Invert floor(owner * M / blockNum) for non-divisible row counts.
+    __aicore__ inline uint64_t RowOwner(uint64_t row) const {
+        return (t_->M > 0) ? ((row + 1) * t_->usedBlockNum - 1) / t_->M : 0;
+    }
+    __aicore__ inline uint64_t IntervalStart(uint64_t owner) const {
+        return (t_->usedBlockNum > 0) ? owner * t_->M / t_->usedBlockNum : 0;
+    }
+    __aicore__ static inline float CountFloat(uint64_t value) {
+        return static_cast<float>(static_cast<int32_t>(value >> 32)) * 4294967296.0f +
+               static_cast<float>(static_cast<int32_t>(value & 0x7fffffffULL)) +
+               ((value & 0x80000000ULL) ? 2147483648.0f : 0.0f);
+    }
+    __aicore__ static inline float FiniteExtreme() {
+        if constexpr (std::is_same<T, half>::value)
+            return Reduce == SegmentMin ? 65504.0f : -65504.0f;
+        if constexpr (std::is_same<T, bfloat16_t>::value)
+            return Reduce == SegmentMin ? 3.3895313892515355e38f : -3.3895313892515355e38f;
+        return Reduce == SegmentMin ? 3.4028234663852886e38f : -3.4028234663852886e38f;
+    }
+    __aicore__ inline void MergeSegment(uint64_t seg, uint64_t first, uint64_t last, uint64_t ownerFirst,
+                                        uint64_t ownerLast) {
+        for (uint64_t col = 0; col < t_->K; col += t_->tileK) {
+            const uint32_t valid = static_cast<uint32_t>(Min64(t_->tileK, t_->K - col));
+            const uint32_t align = 32 / sizeof(float);
+            const uint32_t width = (valid + align - 1) / align * align;
+            auto acc = accBuf_.Get<float>();
+            Duplicate(acc, Extreme ? FiniteExtreme() : 0.0f, width);
+            PipeBarrier<PIPE_V>();
+            uint64_t owner = ownerFirst;
+            if (first > IntervalStart(owner)) {
+                SyncEvent<HardEvent::V_MTE2>(vmte2_);
+                LoadPaddedRows(loadBuf_.Get<float>(), wsValues_, (owner * 2 + 1) * kpad_ + col, 1, valid, width,
+                               kpad_);
+                SyncEvent<HardEvent::MTE2_V>(mte2v_);
+                CombinePartial(acc, loadBuf_.Get<float>(), width);
+                PipeBarrier<PIPE_V>();
+                ++owner;
+            }
+            while (owner <= ownerLast) {
+                const uint32_t batch = static_cast<uint32_t>(Min64(ownerLast - owner + 1, 16));
+                SyncEvent<HardEvent::V_MTE2>(vmte2_);
+                LoadPaddedRows(loadBuf_.Get<float>(), wsValues_, owner * 2 * kpad_ + col, batch, valid, width,
+                               2 * kpad_);
+                SyncEvent<HardEvent::MTE2_V>(mte2v_);
+                for (uint32_t i = 0; i < batch; ++i)
+                    CombinePartial(acc, loadBuf_.Get<float>()[uint64_t(i) * width], width);
+                PipeBarrier<PIPE_V>();
+                owner += batch;
+            }
+            Finish(seg, first, last, col, valid, width);
+        }
+    }
+    __aicore__ inline void CombinePartial(LocalTensor<float> acc, LocalTensor<float> partial, uint32_t width) {
+        if constexpr (Reduce == SegmentMin)
+            Min(acc, acc, partial, width);
+        else if constexpr (Reduce == SegmentMax)
+            Max(acc, acc, partial, width);
+        else
+            Add(acc, acc, partial, width);
+        PipeBarrier<PIPE_V>();
+    }
+    __aicore__ inline void Finish(uint64_t seg, uint64_t first, uint64_t last, uint64_t col, uint32_t valid,
+                                  uint32_t width) {
+        auto acc = accBuf_.Get<float>();
+        if constexpr (Extreme) {
+            const uint32_t rounded = (width + 63) / 64 * 64;
+            auto mask = maskBuf_.Get<uint8_t>();
+            CompareScalar(mask, acc, FiniteExtreme(), Reduce == SegmentMin ? CMPMODE::LT : CMPMODE::GT, rounded);
+            PipeBarrier<PIPE_V>();
+            Select(acc, mask, acc, 0.0f, SELMODE::VSEL_TENSOR_SCALAR_MODE, rounded);
+            PipeBarrier<PIPE_V>();
+        } else if constexpr (Reduce == SegmentMean) {
+            auto den = denBuf_.Get<float>();
+            Duplicate(den, CountFloat(last - first), width);
+            PipeBarrier<PIPE_V>();
+            Div(acc, acc, den, width);
+            PipeBarrier<PIPE_V>();
+        }
+        StoreOutput(seg * t_->K + col, valid, width);
+    }
+    __aicore__ inline void StoreOutput(uint64_t offset, uint32_t valid, uint32_t width) {
+        auto acc = accBuf_.Get<float>();
+        SyncEvent<HardEvent::V_MTE3>(vmte3_);
+        if constexpr (std::is_same<T, float>::value) {
+            DataCopyPad(out_[offset], acc, {1, valid * 4, 0, 0, 0});
+        } else {
+            auto output = outBuf_.Get<T>();
+            Cast(output, acc, RoundMode::CAST_RINT, width);
+            PipeBarrier<PIPE_V>();
+            SyncEvent<HardEvent::V_MTE3>(vmte3_);
+            DataCopyPad(out_[offset], output, {1, valid * static_cast<uint32_t>(sizeof(T)), 0, 0, 0});
+        }
+        SyncEvent<HardEvent::MTE3_V>(mte3v_);
+    }
+    const SegmentTilingData *t_ = nullptr;
+    uint64_t kpad_ = 0;
+    GlobalTensor<T> out_;
+    GlobalTensor<float> wsValues_;
+    GlobalTensor<int64_t> wsMeta_;
+    TPipe pipe_;
+    TBuf<TPosition::VECCALC> accBuf_, loadBuf_, denBuf_, outBuf_, maskBuf_, metaBuf_;
+    event_t mte2v_, vmte3_, mte3v_, mte2s_, vmte2_;
+};
+
+template <typename T> struct RowSplitReduction {
+    template <SegmentReduce Reduce, bool HasArg>
+    __aicore__ static inline void Run(GM_ADDR src, GM_ADDR index, GM_ADDR out, GM_ADDR arg, GM_ADDR ws,
+                                      const SegmentTilingData &tiling) {
+        SegmentReduceDevice<T, Reduce, HasArg> op;
+        op.Init(src, index, out, arg, tiling, ws);
+        op.ProcessSplit();
+    }
+};
+} // namespace
+
+template <typename Runner, SegmentReduce Reduce>
+__global__ __aicore__ void SegmentRowSplitKernel(GM_ADDR src, GM_ADDR index, GM_ADDR out, GM_ADDR ws,
+                                                 SegmentTilingData t) {
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    Runner::template Run<Reduce, false>(src, index, out, nullptr, ws, t);
+}
+
+template <typename T, SegmentReduce Reduce>
+__global__ __aicore__ void SegmentRowMergeKernel(GM_ADDR index, GM_ADDR out, GM_ADDR ws, SegmentTilingData t) {
+    KERNEL_TASK_TYPE_DEFAULT(KERNEL_TYPE_AIV_ONLY);
+    SegmentCooRowMerge<T, Reduce> op;
+    op.Init(index, out, ws, t);
+    op.Process();
+}
+
+template <typename T>
+inline void LaunchRowSplit(void *src, int64_t *index, void *out, void *ws, const SegmentTilingData &t,
+                           aclrtStream stream) {
+    const auto launch = [&](auto reduction) {
+        constexpr SegmentReduce reduce = decltype(reduction)::value;
+        SegmentRowSplitKernel<RowSplitReduction<T>, reduce><<<t.usedBlockNum, nullptr, stream>>>(
+            reinterpret_cast<uint8_t *>(src), reinterpret_cast<uint8_t *>(index), reinterpret_cast<uint8_t *>(out),
+            reinterpret_cast<uint8_t *>(ws), t);
+    };
+    DispatchReduction(t.reduceCode, launch);
+}
+
+template <typename T>
+inline void LaunchRowMerge(int64_t *index, void *out, void *ws, const SegmentTilingData &t, aclrtStream stream) {
+    const auto launch = [&](auto reduction) {
+        constexpr SegmentReduce reduce = decltype(reduction)::value;
+        SegmentRowMergeKernel<T, reduce><<<t.usedBlockNum, nullptr, stream>>>(
+            reinterpret_cast<uint8_t *>(index), reinterpret_cast<uint8_t *>(out), reinterpret_cast<uint8_t *>(ws), t);
+    };
+    DispatchReduction(t.reduceCode, launch);
+}
+
+void LaunchSegmentCooRowSplit(void *src, int64_t *index, void *out, void *ws, const SegmentTilingData &tiling,
+                              aclrtStream stream) {
+    switch (tiling.dtypeCode) {
+        case SEGMENT_COO_FLOAT32:
+            return LaunchRowSplit<float>(src, index, out, ws, tiling, stream);
+        case SEGMENT_COO_FLOAT16:
+            return LaunchRowSplit<half>(src, index, out, ws, tiling, stream);
+        case SEGMENT_COO_BFLOAT16:
+            return LaunchRowSplit<bfloat16_t>(src, index, out, ws, tiling, stream);
+    }
+}
+
+void LaunchSegmentCooRowMerge(int64_t *index, void *out, void *ws, const SegmentTilingData &tiling,
+                              aclrtStream stream) {
+    switch (tiling.dtypeCode) {
+        case SEGMENT_COO_FLOAT32:
+            return LaunchRowMerge<float>(index, out, ws, tiling, stream);
+        case SEGMENT_COO_FLOAT16:
+            return LaunchRowMerge<half>(index, out, ws, tiling, stream);
+        case SEGMENT_COO_BFLOAT16:
+            return LaunchRowMerge<bfloat16_t>(index, out, ws, tiling, stream);
     }
 }
 

@@ -1031,12 +1031,18 @@ SegmentCooPlan MakePlan(const SegmentShape &shape, int64_t segments, SegmentCooD
 
 void EnqueueReduction(torch::Tensor src, torch::Tensor index, torch::Tensor out, torch::Tensor arg,
                       const SegmentCooPlan &plan) {
+    torch::Tensor ws;
 #ifdef OPSGNN_DAV_2201
     torch::Tensor ptr;
     // The extrema shadow must observe the original seed after the main kernel
     // writes out. This snapshot stays on NPU and is retained by the launch.
     if ((plan.tiling.sourceFlags & kRepairExtrema) && plan.hasOut)
         ptr = out.clone();
+    if (plan.tiling.sourceFlags & kRowIntervalSplit) {
+        const uint64_t kpad = (plan.tiling.K + 7) / 8 * 8;
+        ws = torch::empty({static_cast<int64_t>(2 * plan.tiling.usedBlockNum * kpad + 16 * plan.tiling.usedBlockNum)},
+                          src.options().dtype(at::kFloat));
+    }
 #else
     auto ptr =
         plan.directIndex ? torch::Tensor() : torch::empty({plan.indexBatches * (plan.segments + 1)}, index.options());
@@ -1058,11 +1064,12 @@ void EnqueueReduction(torch::Tensor src, torch::Tensor index, torch::Tensor out,
     auto stream = currentStream.stream(false);
     // Captured tensors retain all temporaries until the queued launch has
     // executed.
-    at_npu::native::OpCommand::RunOpApi("segment_coo", [src, index, out, arg, ptr, plan, stream]() {
+    at_npu::native::OpCommand::RunOpApi("segment_coo", [src, index, out, arg, ptr, ws, plan, stream]() {
         SegmentCoo(src.data_ptr(), index.data_ptr<int64_t>(), out.data_ptr(),
                    arg.defined() && arg.numel() ? arg.data_ptr<int64_t>() : nullptr,
 #ifdef OPSGNN_DAV_2201
                    ptr.defined() ? reinterpret_cast<int64_t *>(ptr.data_ptr()) : nullptr,
+                   ws.defined() ? ws.data_ptr() : nullptr,
 #else
                    ptr.defined() ? ptr.data_ptr<int64_t>() : nullptr,
 #endif
@@ -1107,6 +1114,29 @@ inline void ProtectOutputAliases(torch::Tensor &src, torch::Tensor &index, const
         src = src.clone();
     if (at::get_overlap_status(index, out) != at::MemOverlapStatus::No)
         index = index.clone();
+}
+
+inline bool RowSplitEligible(const SegmentCooPlan &p, uint64_t ubBytes) {
+    const auto &t = p.tiling;
+    // RowMerge owns a 16-owner FP32 load tile, acc/den, output and metadata.
+    // Its budget differs from the original reduction tile; fall back if the
+    // selected tile cannot fit, including the extrema mask and UB reserve.
+    const uint64_t k = t.tileK;
+    const uint64_t mask = t.reduceCode >= SEGMENT_COO_MIN ? arch22::Align32((k + 7) / 8) : 0;
+    const uint64_t mergeBytes = 18 * k * sizeof(float) + k * arch22::ItemBytes(t.dtypeCode) +
+                                mask + 8 * sizeof(int64_t) + arch22::kUbReserveBytes;
+    return p.path == SegmentKernelPath::General && !(t.sourceFlags & (kRepairExtrema | kCpuOrderedFloat)) &&
+           !t.hasInitial && !t.hasArg &&
+           !t.batchReduce && t.outputGroup == 1 && t.indexMode == kSortedIndex && t.totalTasks == t.nSegments &&
+           t.dtypeCode <= SEGMENT_COO_BFLOAT16 && t.M >= 2 && p.availableBlocks >= 2 && mergeBytes <= ubBytes;
+}
+
+inline void ConfigureRowSplit(SegmentCooPlan &plan, uint64_t ubBytes) {
+    if (RowSplitEligible(plan, ubBytes)) {
+        plan.tiling.sourceFlags |= kRowIntervalSplit;
+        plan.tiling.usedBlockNum = static_cast<uint32_t>(
+            std::min<uint64_t>(std::max<uint64_t>(1, plan.availableBlocks), plan.tiling.M));
+    }
 }
 #endif
 
@@ -1155,19 +1185,22 @@ std::tuple<torch::Tensor, torch::Tensor> segment_coo_forward(torch::Tensor src, 
     if (out.numel() == 0) {
         return {optional_out.has_value() ? *optional_out : out, arg};
     }
-    const auto plan = MakePlan(dims, segments, dtype, reduce, optional_out.has_value(), arg.defined(),
+    auto plan = MakePlan(dims, segments, dtype, reduce, optional_out.has_value(), arg.defined(),
 #ifdef OPSGNN_DAV_2201
-                               indexFacts.uniformRows,
+                         indexFacts.uniformRows,
 #else
-                               0,
+                         0,
 #endif
-                               src.device().index(),
+                         src.device().index(),
 #ifdef OPSGNN_DAV_2201
-                               sourceFlags
+                         sourceFlags
 #else
-                               false
+                         false
 #endif
     );
+#ifdef OPSGNN_DAV_2201
+    ConfigureRowSplit(plan, QueryDeviceCaps(src.device().index()).ubBytes);
+#endif
     EnqueueReduction(src, index, out, arg, plan);
     return {FinalizeOutput(out, optional_out), arg};
 }

@@ -38,6 +38,7 @@ enum SegmentSourceFlag : uint32_t {
     kSourceRangeProven = 1U << 0,
     kCpuOrderedFloat = 1U << 1,
     kRepairExtrema = 1U << 2,
+    kRowIntervalSplit = 1U << 3,
 };
 enum SegmentIndexMode : uint32_t { kSortedIndex = 1, kUniformIndex = 2 };
 enum SegmentBatchMode : uint32_t { kTaskReduction = 0, kValueBatch = 1 };

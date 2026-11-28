@@ -13,8 +13,8 @@
 
 namespace opsgnn {
 
-void SegmentCoo(void *src, int64_t *index, void *out, int64_t *arg, int64_t *initialRaw, const SegmentCooPlan &plan,
-                aclrtStream stream);
+void SegmentCoo(void *src, int64_t *index, void *out, int64_t *arg, int64_t *initialRaw, void *ws,
+                const SegmentCooPlan &plan, aclrtStream stream);
 
 // Asynchronous exact NPU range proof. perCoreValid needs blocks*8 int32 values;
 // the result for core i is perCoreValid[i*8], with a private 32-byte store block.

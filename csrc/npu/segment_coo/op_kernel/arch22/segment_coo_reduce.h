@@ -106,15 +106,9 @@ __global__ __aicore__ void SegmentTypedKernel(GM_ADDR src, GM_ADDR index, GM_ADD
     Runner::template Run<Reduce, false>(src, index, out, arg, t);
 }
 
-template <typename Runner>
-inline void DispatchTyped(void *src, int64_t *index, void *out, int64_t *arg, SegmentTilingData t, aclrtStream stream) {
-    const auto launch = [&](auto reduction) {
-        constexpr SegmentReduce reduce = decltype(reduction)::value;
-        SegmentTypedKernel<Runner, reduce><<<t.usedBlockNum, nullptr, stream>>>(
-            reinterpret_cast<uint8_t *>(src), reinterpret_cast<uint8_t *>(index),
-            reinterpret_cast<uint8_t *>(out), reinterpret_cast<uint8_t *>(arg), t);
-    };
-    switch (t.reduceCode) {
+template <typename Launcher>
+inline void DispatchReduction(uint32_t reduceCode, const Launcher &launch) {
+    switch (reduceCode) {
         case SegmentSum:
             return launch(std::integral_constant<SegmentReduce, SegmentSum>{});
         case SegmentMean:
@@ -126,10 +120,26 @@ inline void DispatchTyped(void *src, int64_t *index, void *out, int64_t *arg, Se
     }
 }
 
+template <typename Runner>
+inline void DispatchTyped(void *src, int64_t *index, void *out, int64_t *arg, SegmentTilingData t, aclrtStream stream) {
+    const auto launch = [&](auto reduction) {
+        constexpr SegmentReduce reduce = decltype(reduction)::value;
+        SegmentTypedKernel<Runner, reduce><<<t.usedBlockNum, nullptr, stream>>>(
+            reinterpret_cast<uint8_t *>(src), reinterpret_cast<uint8_t *>(index),
+            reinterpret_cast<uint8_t *>(out), reinterpret_cast<uint8_t *>(arg), t);
+    };
+    DispatchReduction(t.reduceCode, launch);
+}
+
 
 // Launch the general floating/INT32 implementation in its own translation unit.
 void LaunchSegmentCooVector(void *src, int64_t *index, void *out, int64_t *arg, const SegmentTilingData &tiling,
                             aclrtStream stream);
+
+void LaunchSegmentCooRowSplit(void *src, int64_t *index, void *out, void *ws, const SegmentTilingData &tiling,
+                              aclrtStream stream);
+void LaunchSegmentCooRowMerge(int64_t *index, void *out, void *ws, const SegmentTilingData &tiling,
+                              aclrtStream stream);
 
 } // namespace opsgnn
 
