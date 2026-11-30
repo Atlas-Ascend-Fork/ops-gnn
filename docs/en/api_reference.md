@@ -1795,6 +1795,32 @@ r, c, e = csr_row_wise_per_etype_sampling_uniform(
 
 Tests live in `test/csr_row_wise_per_etype_sampling_uniform/arch22/`.
 
+### coo_row_wise_sampling_uniform — Uniform COO Row Sampling
+
+```python
+ops_gnn.coo_row_wise_sampling_uniform(
+    row, col, rows, num_samples, replace=False, seed=None
+) -> (row, col, data)
+```
+
+DGL ``COORowWiseSamplingUniform`` parity: the COO is assembled into a CSR
+(stable order by row) and sampled with the native CSR uniform sampler; ``data``
+is the original COO edge id.
+
+- ``num_samples``: ``-1`` selects all, ``0`` returns empty, anything else is the
+  fanout.
+- ``replace`` controls duplicates; a fixed ``seed`` is reproducible; out-of-range
+  seed rows are empty.
+- Forward-only on arch22; no autograd, heterogeneous graph or 3D/batched input.
+
+```python
+from ops_gnn import coo_row_wise_sampling_uniform
+
+out_row, out_col, edge = coo_row_wise_sampling_uniform(row, col, seeds, 8, seed=42)
+```
+
+Tests live in `test/coo_row_wise_sampling_uniform/arch22/`.
+
 ### csr_row_wise_sampling_uniform — Uniform CSR row-wise neighbor sampling
 
 ```python

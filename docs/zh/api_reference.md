@@ -1655,6 +1655,29 @@ r, c, e = csr_row_wise_per_etype_sampling_uniform(
 
 测试位于 `test/csr_row_wise_per_etype_sampling_uniform/arch22/`。
 
+### coo_row_wise_sampling_uniform — COO 行均匀采样
+
+```python
+ops_gnn.coo_row_wise_sampling_uniform(
+    row, col, rows, num_samples, replace=False, seed=None
+) -> (row, col, data)
+```
+
+对应 DGL `COORowWiseSamplingUniform`：把 COO（按行稳定排序）组装为 CSR 后调用
+CSR 均匀采样，返回的 `data` 为原始 COO 边 id。
+
+- `num_samples`：`-1` 选全部、`0` 空结果、其余为 fanout。
+- `replace` 控制是否有放回；`seed` 固定可复现；越界 seed 行按空行处理。
+- 仅 arch22 前向，不支持 autograd、异构图、3D/batched。
+
+```python
+from ops_gnn import coo_row_wise_sampling_uniform
+
+out_row, out_col, edge = coo_row_wise_sampling_uniform(row, col, seeds, 8, seed=42)
+```
+
+测试位于 `test/coo_row_wise_sampling_uniform/arch22/`。
+
 ### csr_row_wise_sampling_uniform — CSR 行均匀邻居采样
 
 ```python
