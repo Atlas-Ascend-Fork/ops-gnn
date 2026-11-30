@@ -2067,6 +2067,74 @@ index_c, value_c = ops_gnn.spspmm(index_a, value_a, index_b, value_b, 2, 2, 2)
 
 测试与 benchmark 见 [开发指南](development_guide.md#spspmm)。
 
+### spadd — 稀疏矩阵加法
+
+为 `torch_sparse.spadd` 提供原生实现：两个同形状 COO 稀疏矩阵按 `A + alpha * B` 相加，
+返回合并（coalesced）后的 COO 结果，语义对齐 PyG 稀疏张量加法（并集结构）。Ascend 950
+（arch35）使用 SIMT 内核，A2/A3（arch22）使用经典 AscendC 内核，两者的接口、语义与输出
+布局完全一致。
+
+#### 接口
+
+```python
+def spadd(
+    index_a: Tensor, value_a: Tensor,
+    index_b: Tensor, value_b: Tensor,
+    m: int, n: int,
+    alpha: float = 1.0,
+    coalesced: bool = False,
+) -> tuple[Tensor, Tensor]
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `index_a` / `index_b` | `[2, nnz]` 的 int64 COO 坐标，两个矩阵均为 `(m, n)` |
+| `value_a` / `value_b` | 一维边权，长度等于各自 `nnz`，dtype 须一致，支持 FP32/FP16 |
+| `m` / `n` | 行数与列数，均为非负整数；带边时须大于 0 |
+| `alpha` | 右操作数的缩放系数，须为有限值且不超过 float32 范围 |
+| `coalesced` | 为 `True` 时表示输入已按行主序排列且坐标唯一，跳过合并阶段 |
+
+返回 `(index_c, value_c)`：`index_c` 是 `[2, nnzC]` 的 int64 坐标，`value_c` 是 `nnzC`
+个与输入同 dtype 的边权，均位于输入所在的 NPU 上。
+
+参数名按仓库的 snake_case 风格书写，位置顺序与 `torch_sparse.spadd` 一致。
+
+#### 语义与限制
+
+- 输出为两个输入结构的并集，行主序：行号升序，行内列号严格升序且不重复。
+- 同一坐标在两边都存在时取 `value_a + alpha * value_b`；只在一侧存在时，A 独有取
+  `value_a`，B 独有取 `alpha * value_b`。
+- 结构零保留：两侧相加抵消为零的坐标仍出现在输出中，`value_c` 为 0。
+- 默认 `coalesced=False` 会先合并两个输入自身的重复坐标；`coalesced=True` 时由设备
+  校验行号升序、行内列号严格升序，不满足则报错而不是静默给出错误结果。
+- 坐标越界（`row` 不在 `[0, m)` 或 `col` 不在 `[0, n)`）属于非法输入：`coalesced=False`
+  在合并前、`coalesced=True` 在设备端校验，两条路径都显式报错。
+- `nnzA` 与 `nnzB` 同时为 0 时返回空结果；带边但 `m == 0` 或 `n == 0` 属于非法输入。
+- `m`、`n` 与 `nnzA + nnzB` 均受 int32 上限约束，越界显式报错。
+- 输出长度 `nnz(C)` 与数据相关，Host 需从设备回读若干标量（输入校验标志、`nnz(C)`），
+  每次回读都会同步当前 NPU stream。
+- 当前仅前向，不提供 autograd；输入带 `requires_grad` 时显式报错，避免静默丢梯度。
+
+#### 使用
+
+```python
+import torch
+import torch_npu
+import ops_gnn
+
+torch.npu.set_device(0)
+index_a = torch.tensor([[0, 1], [0, 1]], device="npu", dtype=torch.int64)
+value_a = torch.tensor([2.0, 3.0], device="npu")
+index_b = torch.tensor([[0, 1], [1, 0]], device="npu", dtype=torch.int64)
+value_b = torch.tensor([5.0, 7.0], device="npu")
+
+index_c, value_c = ops_gnn.spadd(index_a, value_a, index_b, value_b, 2, 2)
+# index_c = [[0, 0, 1, 1], [0, 1, 0, 1]]
+# value_c = [2.0, 5.0, 7.0, 3.0]
+```
+
+测试与 benchmark 见 [开发指南](development_guide.md#spadd)。
+
 ---
 
 ### knn / knn_graph — 精确近邻搜索

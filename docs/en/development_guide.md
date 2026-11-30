@@ -535,6 +535,67 @@ a hub row, more rows than one prefix-sum chunk, the `coalesced=True` validation
 and argument guards. The benchmark reports the native path on coalesced inputs
 and the default merge path separately, each as the median of three rounds.
 
+### spadd
+
+See the [API reference](api_reference.md#spadd--sparse-matrix-addition) for
+constraints and examples.
+
+#### File responsibilities
+
+| File | Responsibility |
+| --- | --- |
+| `python/ops_gnn/spadd.py` | Public API, COO validation, merge pass for `coalesced=False` (native `coalesce` on arch22, `argsort` + `scatter_add_` on 950) |
+| `csrc/npu/spadd/op_host/spadd.cpp` | ATen API, int64-to-int32 narrowing, buffer allocation, `nnz(C)` readback and the five-stage dispatch on the current NPU stream |
+| `csrc/npu/spadd/op_kernel/common/spadd_common.h` | Declarations shared by both architectures: scan chunk, error-flag width and `SpaddShape` |
+| `csrc/npu/spadd/op_kernel/arch35/spadd.cpp` | 950 device entry points and `<<<>>>` launches (binary-search row pointers, per-row union count, three-pass scan, per-row merge) |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_kernel.h` | arch35 SIMT kernels: coordinate narrowing and validation, row pointers and column-order check, per-row union count, scan |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_merge.h` | arch35 ordered union merge and COO stores |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_tiling.h` | Thread count and other arch35 constants |
+| `csrc/npu/spadd/op_kernel/arch22/spadd.cpp` / `spadd_kernel.h` / `spadd_merge.h` | arch22 classic AscendC kernels: narrowing and validation, row pointers and column-order check, per-row union count, three-pass scan, ordered union merge and COO compaction |
+| `csrc/pybind.cpp` | `spadd` binding, registered in both architecture branches |
+
+The kernels run as `narrow and validate -> row pointers -> per-row union count ->
+scan -> per-row merge into COO`. The row pointers come from a binary search over
+the sorted row ids plus one linear walk. Every row merges the two operand rows in
+ascending column order: a column present on both sides holds
+`value_a + alpha * value_b`, a column present on one side only holds that side
+(the right side scaled by `alpha`). The union counts are prefix summed, `nnz(C)`
+is read back, and the rows are written out as coalesced COO. Neither side uses
+atomics or shared memory, so the structure and the values are deterministic. The
+arch22 kernels store every global-memory result through `DataCopyPad` and
+partition their parallel passes on whole 32-byte blocks.
+
+#### Build and dependencies
+
+Same as `spspmm`: Ascend 950 (`dav-3510`) uses CANN 9.1.0 and A2/A3
+(`dav-2201`) uses CANN 9.2.x; both need matching PyTorch/torch_npu and no further
+third-party dependencies. From the repository root, for the target platform:
+
+```bash
+source /usr/local/Ascend/cann/set_env.sh
+# Ascend 950 (arch35)
+CANN_TARGET=950 NPU_ARCH=dav-3510 MAX_JOBS=2 python -m pip install --no-build-isolation --no-deps -e .
+# A2/A3 (arch22)
+CANN_TARGET=a2 NPU_ARCH=dav-2201 MAX_JOBS=2 python -m pip install --no-build-isolation --no-deps -e .
+```
+
+#### Tests and benchmarks
+
+```bash
+python -m pytest -q test/spadd/arch35/test_spadd.py
+python test/spadd/arch35/benchmark_spadd.py --iter 20
+python -m pytest -q test/spadd/arch22/test_spadd.py
+python test/spadd/arch22/benchmark_spadd.py --iter 20
+```
+
+The test directory holds the benchmark, the golden and the functional test only.
+The golden accumulates in float64 on the CPU and the cases cover random shapes,
+empty operands, the union of disjoint patterns, duplicate coordinates,
+cancelling weights, `alpha` scaling only the right operand, more rows than one
+scan chunk, a hub row, the `coalesced` validation and argument guards. The
+benchmark reports the native path on coalesced inputs and the default merge path
+separately, each as the median of three rounds.
+
 ## More Resources
 
 - **[Back to README](../../README_en.md)**

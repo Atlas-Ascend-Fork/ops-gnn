@@ -515,6 +515,57 @@ python test/spspmm/arch22/benchmark_spspmm.py --iter 20
 超过一个前缀和分块的行数、`coalesced=True` 校验和非法输入防护。benchmark 分别测量
 已合并输入的原生内核路径与默认合入路径，每项为三轮中位数。
 
+### spadd
+
+接口约束和示例见 [API 文档](api_reference.md#spadd--稀疏矩阵加法)。
+
+#### 文件职责
+
+| 文件 | 职责 |
+| --- | --- |
+| `python/ops_gnn/spadd.py` | 公共接口、COO 参数校验、`coalesced=False` 时的合并（arch22 用原生 `coalesce`，950 用 `argsort` + `scatter_add_`） |
+| `csrc/npu/spadd/op_host/spadd.cpp` | ATen 接口、int64→int32 收窄、缓冲区分配、`nnz(C)` 回读与当前 NPU stream 上的五段调度 |
+| `csrc/npu/spadd/op_kernel/common/spadd_common.h` | 两架构共享的接口声明、扫描分块、错误标志宽度与 `SpaddShape` |
+| `csrc/npu/spadd/op_kernel/arch35/spadd.cpp` | 950 设备入口与 `<<<>>>` 启动（二分建行指针、逐行并集计数、三段 scan、逐行归并写回） |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_kernel.h` | arch35 SIMT 内核：坐标收窄与校验、行指针与列序校验、行并集计数、scan |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_merge.h` | arch35 有序并集归并与 COO 写回 |
+| `csrc/npu/spadd/op_kernel/arch35/spadd_tiling.h` | 线程数等 arch35 常量 |
+| `csrc/npu/spadd/op_kernel/arch22/spadd.cpp` / `spadd_kernel.h` / `spadd_merge.h` | arch22 经典 AscendC 内核与启动：窄化校验、行指针与列序校验、逐行并集计数、三段 scan、有序并集归并与 COO 压缩 |
+| `csrc/pybind.cpp` | `spadd` 绑定，arch22 与 arch35 两个分支都注册 |
+
+内核按 `窄化校验 → 行指针 → 逐行并集计数 → scan → 逐行归并写 COO` 组织：行指针直接由
+已排序的行号二分加线性走查得到；每行由 k 路有序归并求两个操作数行的并集，同一列在两侧
+都存在时累加 `value_a + alpha * value_b`，只有一侧存在时取该侧（B 侧乘 `alpha`）；并集
+计数前缀和后回读 `nnz(C)`，再逐行写出 COO。两侧都不使用原子或共享内存，结构与数值均
+确定。arch22 的 GM 写出统一走 `DataCopyPad`，并行阶段按 32 字节块对齐划分写区。
+
+#### 构建与依赖
+
+与 `spspmm` 相同：950 使用 CANN 9.1.0，A2/A3 使用 CANN 9.2.x，均只需匹配的
+PyTorch/torch_npu，无额外第三方依赖。在 ops-gnn 仓库根目录按目标平台执行：
+
+```bash
+source /usr/local/Ascend/cann/set_env.sh
+# Ascend 950（arch35）
+CANN_TARGET=950 NPU_ARCH=dav-3510 MAX_JOBS=2 python -m pip install --no-build-isolation --no-deps -e .
+# A2/A3（arch22）
+CANN_TARGET=a2 NPU_ARCH=dav-2201 MAX_JOBS=2 python -m pip install --no-build-isolation --no-deps -e .
+```
+
+#### 测试与性能测试
+
+```bash
+python -m pytest -q test/spadd/arch35/test_spadd.py
+python test/spadd/arch35/benchmark_spadd.py --iter 20
+python -m pytest -q test/spadd/arch22/test_spadd.py
+python test/spadd/arch22/benchmark_spadd.py --iter 20
+```
+
+测试目录仅包含 benchmark、golden 和功能测试三个文件。golden 用 float64 在 CPU 上独立
+累加，覆盖随机形状、空输入、两侧独有坐标的并集、重复坐标合并、零值抵消、`alpha` 只作用
+于右操作数、跨过 scan 分块的行数、hub 行、`coalesced` 校验和非法输入防护。benchmark
+分别测量已合并输入的原生内核路径与默认合入路径，每项为三轮中位数。
+
 ## 七、更多资源
 
 - **[返回 README](../../README.md)**

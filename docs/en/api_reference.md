@@ -2237,6 +2237,72 @@ value_b = torch.tensor([4.0, 5.0, 6.0], device="npu")
 index_c, value_c = ops_gnn.spspmm(index_a, value_a, index_b, value_b, 2, 2, 2)
 ```
 
+### spadd — Sparse Matrix Addition
+
+Native implementation of `torch_sparse.spadd`: adds two equally shaped COO
+sparse matrices as `A + alpha * B` and returns the coalesced COO result, matching
+PyG sparse-tensor addition (union pattern). Ascend 950 (arch35) runs SIMT kernels
+and A2/A3 (arch22) runs classic AscendC kernels; the API, semantics and output
+layout are identical on both.
+
+```python
+def spadd(
+    index_a: Tensor, value_a: Tensor,
+    index_b: Tensor, value_b: Tensor,
+    m: int, n: int,
+    alpha: float = 1.0,
+    coalesced: bool = False,
+) -> tuple[Tensor, Tensor]
+```
+
+`index_a`/`index_b` are int64 `[2, nnz]` coordinates of the two `(m, n)`
+operands; `value_a`/`value_b` hold one FP32 or FP16 weight per edge and share one
+dtype. `alpha` scales the right operand and must be finite and within the float32
+range. The result is
+`(index_c, value_c)`: int64 `[2, nnzC]` coordinates and the matching weights on
+the same NPU.
+
+The argument names follow the repository's snake_case style; the positional order
+matches `torch_sparse.spadd`.
+
+- The output is the union of both patterns, row-major: row ids ascend, column ids
+  ascend strictly inside every row, and no coordinate repeats.
+- A coordinate present in both operands holds `value_a + alpha * value_b`; a
+  coordinate present on one side only holds `value_a` (left) or `alpha * value_b`
+  (right).
+- Structural zeros survive: a coordinate whose weights cancel is kept with
+  weight zero.
+- The default `coalesced=False` merges duplicate coordinates inside each operand
+  first. With `coalesced=True` the device validates that the rows ascend and the
+  columns ascend strictly, and raises instead of returning a wrong result.
+- Out-of-range coordinates (`row` outside `[0, m)` or `col` outside `[0, n)`) are
+  rejected on both paths: before the merge when `coalesced=False` and on the
+  device when `coalesced=True`.
+- Empty operands (`nnzA == 0` and `nnzB == 0`) yield an empty result; edges with
+  `m == 0` or `n == 0` are rejected.
+- `m`, `n` and `nnzA + nnzB` are all bounded by the int32 limit and rejected
+  explicitly when exceeded.
+- The result length `nnz(C)` is data dependent, so the host reads a few scalars
+  (the input validation flag and `nnz(C)`) back from the device; every read
+  synchronizes the current NPU stream.
+- Forward only: no autograd, and inputs that require grad are rejected rather
+  than silently detached.
+
+```python
+import torch
+import torch_npu
+import ops_gnn
+
+torch.npu.set_device(0)
+index_a = torch.tensor([[0, 1], [0, 1]], device="npu", dtype=torch.int64)
+value_a = torch.tensor([2.0, 3.0], device="npu")
+index_b = torch.tensor([[0, 1], [1, 0]], device="npu", dtype=torch.int64)
+value_b = torch.tensor([5.0, 7.0], device="npu")
+index_c, value_c = ops_gnn.spadd(index_a, value_a, index_b, value_b, 2, 2)
+# index_c = [[0, 0, 1, 1], [0, 1, 0, 1]]
+# value_c = [2.0, 5.0, 7.0, 3.0]
+```
+
 ---
 
 ### knn / knn_graph — Exact Neighbor Search

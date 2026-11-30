@@ -39,6 +39,7 @@
 #include "disjoint_union_coo/op_host/disjoint_union_coo.h"
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
+#include "spadd/op_host/spadd.h"
 #include "spmm_max/op_host/spmm_max.h"
 #include "spmm_min/op_host/spmm_min.h"
 #include "spmm_sum/op_host/spmm_sum.h"
@@ -54,6 +55,7 @@
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "matrix_exp/op_host/matrix_exp.h"
 #include "ptr2ind/op_host/ptr2ind.h"
+#include "spadd/op_host/spadd.h"
 #include "spspmm/op_host/spspmm.h"
 #include "torch_sparse_spmm/op_host/torch_sparse_spmm.h"
 #include "non_diag_mask/op_host/non_diag_mask.h"
@@ -269,6 +271,15 @@ void RegisterSpspmm(py::module_& m)
           "Sparse x sparse matmul forward (row-major coalesced COO result)");
 }
 
+// Sparse addition shares the same Host pipeline on both architectures.
+void RegisterSpadd(py::module_& m)
+{
+    m.def("spadd", &opsgnn::SpaddForward, py::arg("index_a"), py::arg("value_a"),
+          py::arg("index_b"), py::arg("value_b"), py::arg("m"), py::arg("n"),
+          py::arg("alpha") = 1.0,
+          "Sparse + sparse matrix addition forward (row-major coalesced COO result)");
+}
+
 #ifdef OPSGNN_DAV_2201
 void BindArch22Sampling(py::module_& m)
 {
@@ -401,6 +412,7 @@ void BindArch22(py::module_& m)
     BindCsrRowWiseTopk(m);
     BindPerEtypeUniformSampling(m);
     BindCoalesce(m);
+    RegisterSpadd(m);
     RegisterSpspmm(m);
     RegisterFps(m);
 }
@@ -491,6 +503,7 @@ void BindArch35(py::module_& m)
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),
           py::arg("end") = py::none(), "Regular grid clustering on NPU");
     BindTorchSparseSpmm(m);
+    RegisterSpadd(m);
     RegisterSpspmm(m);
     BindSegmentCoo(m);
     BindArch35Gather(m);

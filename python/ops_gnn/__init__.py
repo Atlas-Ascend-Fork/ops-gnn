@@ -81,6 +81,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .edge_softmax import edge_softmax
     from .sddmm_csr import sddmm_csr
     from .spmm import spmm
+    from .spadd import spadd
     from .spspmm import spspmm
     from .nearest import nearest
     __all__ = [
@@ -102,6 +103,7 @@ if _pybind.npu_arch == 'dav-2201':
         'native_available', 'scatter', 'scatter_sum', 'scatter_add',
         'scatter_mul', 'scatter_mean', 'scatter_min', 'scatter_max',
         'spmm',
+        'spadd',
         'spspmm',
         'bspmm',
         'sddmm_csr',
@@ -149,6 +151,7 @@ else:
     from .matrix_exp import matrix_exp
     from .ptr2ind import ptr2ind
     from .sort_edge_index import sort_edge_index
+    from .spadd import spadd
     from .spspmm import spspmm
     from .random_walk import random_walk
     from .scatter import (
@@ -213,6 +216,7 @@ else:
         'matrix_exp',
         'ptr2ind',
         'sort_edge_index',
+        'spadd',
         'spspmm',
         'radius',
         'radius_graph',
