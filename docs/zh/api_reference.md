@@ -1658,6 +1658,29 @@ row, col, edge = csr_row_wise_sampling_biased(
 
 测试位于 `test/csr_row_wise_sampling_biased/arch22/`。
 
+### coo_row_wise_topk — COO 行 top-k 选择
+
+```python
+ops_gnn.coo_row_wise_topk(
+    row, col, rows, k, weight, ascending=False
+) -> (row, col, data)
+```
+
+对应 DGL `COORowWiseTopk`：把 COO（按行稳定排序、原始边 id 作为 CSR data）
+组装为 CSR 后调用 CSR top-k；`weight` 按边 id 索引；返回的 `data` 为原始 COO 边 id。
+
+- `k`：`-1` 选全部、`0` 空结果、其余为 fanout；`ascending=True` 取最小 k 条。
+- `weight`：float32、float64、int32、int64。
+- 越界 seed 行按空行处理；仅 arch22 前向，不支持 autograd、异构图、3D/batched。
+
+```python
+from ops_gnn import coo_row_wise_topk
+
+out_row, out_col, edge = coo_row_wise_topk(row, col, seeds, 8, weight)
+```
+
+测试位于 `test/coo_row_wise_topk/arch22/`。
+
 ### csr_row_wise_topk — CSR 行 top-k 选择
 
 ```python

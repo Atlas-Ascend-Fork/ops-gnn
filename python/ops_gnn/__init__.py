@@ -42,6 +42,7 @@ except (ImportError, OSError, RuntimeError, ValueError) as exc:
     ) from exc
 
 if _pybind.npu_arch == 'dav-2201':
+    from .coo_row_wise_topk import coo_row_wise_topk
     from .coo_row_wise_sampling_uniform import coo_row_wise_sampling_uniform
     from .csr_row_wise_sampling_biased import csr_row_wise_sampling_biased
     from .csr_row_wise_topk import csr_row_wise_topk
@@ -88,6 +89,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .spspmm import spspmm
     from .nearest import nearest
     __all__ = [
+        'coo_row_wise_topk',
         'coo_row_wise_sampling_uniform',
         'csr_row_wise_sampling_biased',
         'csr_row_wise_topk',

@@ -1790,6 +1790,33 @@ row, col, edge = csr_row_wise_sampling_biased(
 
 Tests live in `test/csr_row_wise_sampling_biased/arch22/`.
 
+### coo_row_wise_topk — COO Row-wise Top-k Selection
+
+```python
+ops_gnn.coo_row_wise_topk(
+    row, col, rows, k, weight, ascending=False
+) -> (row, col, data)
+```
+
+DGL ``COORowWiseTopk`` parity: the COO is assembled into a CSR (stable order by
+row, original edge id carried as CSR data) and processed with the CSR top-k
+selector; ``weight`` is indexed by edge id and ``data`` is the original COO edge
+id.
+
+- ``k``: ``-1`` selects all, ``0`` returns empty, anything else is the fanout;
+  ``ascending=True`` picks the k smallest.
+- ``weight``: float32, float64, int32, int64.
+- Out-of-range seed rows are empty; forward-only on arch22, no autograd,
+  heterogeneous graph or 3D/batched input.
+
+```python
+from ops_gnn import coo_row_wise_topk
+
+out_row, out_col, edge = coo_row_wise_topk(row, col, seeds, 8, weight)
+```
+
+Tests live in `test/coo_row_wise_topk/arch22/`.
+
 ### csr_row_wise_topk — CSR Row-wise Top-k Selection
 
 ```python
