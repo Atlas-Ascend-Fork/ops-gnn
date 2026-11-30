@@ -904,6 +904,61 @@ rowptr = ops_gnn.ind2ptr(row, 8)
 
 ---
 
+### binary_elewise_l — Integer Tensor vs Scalar Elementwise Compare
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def binary_elewise_l(
+    lhs: Tensor,
+    scalar: int,
+    op: str,
+) -> Tensor:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| lhs | Tensor | Input | 1-D `torch.int32` or `torch.int64` tensor on NPU |
+| scalar | int | Input | Compare scalar (right-hand operand), truncated to the `lhs` dtype |
+| op | str | Input | One of `"lt"`, `"gt"`, `"le"`, `"ge"`, `"eq"`, `"ne"` |
+
+**Returns:**
+
+A 1-D tensor with the shape, dtype and device of `lhs`, holding 1 where the comparison is true and 0 otherwise.
+
+**Description:**
+
+Ported from the DGL Ascend `BinaryElewise` L (scalar) variant; computes `lhs[i] <op> scalar`.
+
+**Notes:**
+
+- Only 1-D tensors with dtype `torch.int32` or `torch.int64` are supported
+- Empty input returns an empty result without launching the kernel
+- The scalar is truncated to the element dtype, matching DGL (e.g. an int64 value outside the int32 range wraps)
+- Non-contiguous input is supported
+- Runs asynchronously on the current NPU stream; call `torch.npu.synchronize()` before reading results on the host
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+lhs = torch.tensor([-2, 0, 3], dtype=torch.int32, device='npu')
+result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
+# tensor([1, 0, 0], dtype=torch.int32, device='npu:0')
+```
+
+---
+
 ### ptr2ind — CSR Row Pointer to Row Indices
 
 **Supported products:**

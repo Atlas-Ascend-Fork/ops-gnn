@@ -838,6 +838,61 @@ rowptr = ops_gnn.ind2ptr(row, 8)
 
 ---
 
+### binary_elewise_l — 整数张量与标量逐元素比较
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def binary_elewise_l(
+    lhs: Tensor,
+    scalar: int,
+    op: str,
+) -> Tensor:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| lhs | Tensor | 输入 | 1-D `torch.int32` 或 `torch.int64` 张量，必须位于 NPU |
+| scalar | int | 输入 | 比较标量（右操作数），按 `lhs` 的 dtype 截断 |
+| op | str | 输入 | 比较算子，取值 `"lt"`、`"gt"`、`"le"`、`"ge"`、`"eq"`、`"ne"` |
+
+**返回值说明：**
+
+返回与 `lhs` 同形状、同 dtype、同 device 的 1-D 张量，比较为真处为 1，否则为 0。
+
+**功能说明：**
+
+迁移自 DGL Ascend `BinaryElewise` 的 L（标量）变体，计算 `lhs[i] <op> scalar`。
+
+**注意事项：**
+
+- 仅支持 1-D 张量，dtype 为 `torch.int32` 或 `torch.int64`
+- 空输入直接返回空结果，不启动 kernel
+- 标量按元素 dtype 截断（与 DGL 一致），例如超出 int32 范围的 int64 值会回绕
+- 支持非连续输入
+- 在该架构上于当前 NPU stream 异步执行；如需在 Host 读取结果，请先 `torch.npu.synchronize()`
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+lhs = torch.tensor([-2, 0, 3], dtype=torch.int32, device='npu')
+result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
+# tensor([1, 0, 0], dtype=torch.int32, device='npu:0')
+```
+
+---
+
 ### ptr2ind — CSR 行指针转行索引
 
 **产品支持情况：**

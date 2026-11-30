@@ -29,6 +29,7 @@
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
 #include "common/spmm/host_proof_cache.h"
+#include "binary_elewise/op_host/binary_elewise.h"
 #include "coalesce/op_host/coalesce.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
@@ -405,6 +406,9 @@ void BindArch22(py::module_& m)
           py::arg("reduce"), py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
     m.def("ind2ptr", &opsgnn::ind2ptr, py::arg("ind"), py::arg("M"),
           "Convert sorted row indices to CSR row pointer (NPU), same as torch_sparse.ind2ptr");
+    m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
+          py::arg("op"), "Binary elementwise (array vs scalar) compare to 0/1 on NPU",
+          py::call_guard<py::gil_scoped_release>());
     BindArch22Sampling(m);
     BindArch22SpmmFamily(m);
     BindCsrRowWiseSampling(m);
