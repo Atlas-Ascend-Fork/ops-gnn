@@ -1416,6 +1416,62 @@ python test/gather_csr/arch35/benchmark_gather_csr.py --warmup 20 --iterations 1
 
 ---
 
+### gather_mm — Gather Matmul
+
+**Signature:**
+
+```python
+def gather_mm(
+    a: Tensor,
+    b: Tensor,
+    idx_a: OptTensor = None,
+    idx_b: OptTensor = None,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+Gathers rows of `a` and slices of `b`, then multiplies:
+
+```text
+C[r, :] = A[idx_a[r], :] @ B[idx_b[r], :, :]        # C: [m, n]
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `a` | Tensor | `[m, k]`, float32, NPU |
+| `b` | Tensor | `[R, k, n]`, float32, same device |
+| `idx_a` | OptTensor | Length-`m` int32/int64 in `[0, m)`; `None` means `arange(m)` |
+| `idx_b` | OptTensor | Length-`m` in `[0, R)`; `None` means `arange(m)` (requires `R >= m`) |
+| `out` | OptTensor | Pre-allocated `[m, n]`; must not alias any input |
+
+**Returns**: `[m, n]`, float32, on the input device.
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(4, 8, device="npu")
+b = torch.randn(3, 8, 6, device="npu")
+idx_b = torch.tensor([1, 2, 0, 1], device="npu")
+
+c = ops_gnn.gather_mm(a, b, idx_b=idx_b)          # [4, 6]
+```
+
+**Limitations**
+
+- float32 only; half/double are rejected with an explicit error.
+- Forward only, no autograd. Indices are read on the host to build the grouping,
+  so every call performs one device-to-host copy.
+- `k == 0`, `n == 0`, and `m == 0` return zero/empty outputs without launching
+  a kernel.
+- Out-of-range or mismatched indices, wrong dtypes, and invalid `out` tensors
+  raise `RuntimeError`.
+- The write-back AIV has a 192 KB UB budget:
+  `16 * align8(n) + 4 * align8(ceil(m / blocks))` bytes, where
+  `blocks = min(m, min(AIC cores, 20))`. An `m`/`n` combination beyond the
+  budget is rejected on the host instead of silently skipping the write-back.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
 ### scatter — Scatter Reductions
 
 The signatures below are shared across architectures. The argument and execution

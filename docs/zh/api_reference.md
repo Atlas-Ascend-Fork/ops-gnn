@@ -1331,6 +1331,56 @@ python test/gather_csr/arch35/benchmark_gather_csr.py --warmup 20 --iterations 1
 
 ---
 
+### gather_mm — Gather 矩阵乘
+
+**函数签名：**
+
+```python
+def gather_mm(
+    a: Tensor,
+    b: Tensor,
+    idx_a: OptTensor = None,
+    idx_b: OptTensor = None,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+按行索引取 `a` 与 `b` 的切片做矩阵乘：
+
+```text
+C[r, :] = A[idx_a[r], :] @ B[idx_b[r], :, :]        # C: [m, n]
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `a` | Tensor | `[m, k]`，float32，NPU |
+| `b` | Tensor | `[R, k, n]`，float32，与 `a` 同设备 |
+| `idx_a` | OptTensor | 长度 `m` 的 int32/int64，取值 `[0, m)`；`None` 等价 `arange(m)` |
+| `idx_b` | OptTensor | 长度 `m`，取值 `[0, R)`；`None` 等价 `arange(m)`（要求 `R >= m`） |
+| `out` | OptTensor | 预分配输出 `[m, n]`；不得与任何输入共享存储 |
+
+**返回值**：`[m, n]`，float32，与输入同设备。
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(4, 8, device="npu")
+b = torch.randn(3, 8, 6, device="npu")
+idx_b = torch.tensor([1, 2, 0, 1], device="npu")
+
+c = ops_gnn.gather_mm(a, b, idx_b=idx_b)          # [4, 6]
+```
+
+**限制与说明**
+
+- 仅支持 float32；half/double 会被拒绝并给出明确错误。
+- 前向 only，无 autograd。索引需在 host 端按 `idx_b` 做稳定排序分组，因此每次调用包含一次 device→host 拷贝。
+- `k == 0`、`n == 0`、`m == 0` 直接返回全零/空输出，不启动内核。
+- 索引越界、长度不匹配、dtype 不符、`out` 形状/设备/梯度不合法都会抛出 `RuntimeError`。
+- 回写 AIV 的 UB 预算为 192 KB：需容纳 `16 * align8(n) + 4 * align8(ceil(m / blocks))` 字节（`blocks = min(m, min(AIC 核数, 20))`）。m/n 组合超出预算时在 host 端直接报错，不会静默跳过回写。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
 ### scatter — Scatter 系列归约
 
 以下签名由各架构共用。A2 小节之前的参数与执行规则描述已有 arch35 实现；

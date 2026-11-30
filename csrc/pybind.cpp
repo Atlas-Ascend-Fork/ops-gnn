@@ -39,6 +39,7 @@
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "disjoint_union_coo/op_host/disjoint_union_coo.h"
+#include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
 #include "spadd/op_host/spadd.h"
@@ -424,6 +425,11 @@ void BindArch22(py::module_& m)
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
+    m.def("gather_mm", &opsgnn::GatherMm, py::arg("a"), py::arg("b"),
+          py::arg("idx_a") = py::none(), py::arg("idx_b") = py::none(),
+          py::arg("out") = py::none(),
+          "GatherMM: C[r] = A[idx_a[r]] @ B[idx_b[r]] on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     BindScatterA2(m);
     BindSegmentCoo(m);
     BindSegmentLogSumExp(m);
