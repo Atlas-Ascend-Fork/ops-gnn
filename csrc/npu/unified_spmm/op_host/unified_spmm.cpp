@@ -11,6 +11,7 @@
 #include "unified_spmm.h"
 #include "common/spmm/host_proof_cache.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -31,6 +32,20 @@ uint32_t ReduceCode(const std::string& reduce)
     if (reduce == "min") return UNIFIED_SPMM_REDUCE_MIN;
     TORCH_CHECK(false, "unified_spmm_csr: reduce must be 'sum', 'max' or 'min'");
     return UNIFIED_SPMM_REDUCE_SUM;
+}
+
+uint32_t EmptyRowModeCode(const std::optional<double>& emptyValue, uint32_t reduceCode)
+{
+    if (!emptyValue.has_value()) return UNIFIED_SPMM_EMPTY_ZERO;
+    const double value = *emptyValue;
+    // Zero is the default empty-row output for every reduction; only the
+    // infinite identities are restricted to max/min.
+    if (value == 0.0) return UNIFIED_SPMM_EMPTY_ZERO;
+    TORCH_CHECK(reduceCode != UNIFIED_SPMM_REDUCE_SUM,
+                "unified_spmm_csr: empty_value is only supported for max/min");
+    TORCH_CHECK(std::isinf(value),
+                "unified_spmm_csr: empty_value must be 0, inf or -inf");
+    return value < 0 ? UNIFIED_SPMM_EMPTY_NEG_INF : UNIFIED_SPMM_EMPTY_POS_INF;
 }
 
 uint32_t MessageCode(const std::string& op)
@@ -121,10 +136,12 @@ uint32_t CheckLimitsAndUb(int64_t m, int64_t k, int64_t n, int64_t nnz,
 torch::Tensor UnifiedSpmmCsr(const torch::Tensor& indptr, const torch::Tensor& indices,
                              const torch::Tensor& x, const std::string& op,
                              const std::string& reduce,
-                             const std::optional<torch::Tensor>& out)
+                             const std::optional<torch::Tensor>& out,
+                             const std::optional<double>& emptyValue)
 {
     uint32_t reduceCode = ReduceCode(reduce);
     uint32_t messageCode = MessageCode(op);
+    uint32_t emptyRowMode = EmptyRowModeCode(emptyValue, reduceCode);
     int64_t m = indptr.defined() && indptr.dim() == 1 && indptr.numel() >= 1
                     ? indptr.numel() - 1 : 0;
     int64_t n = x.defined() && (x.dim() == 2 || x.dim() == 3) ? x.size(-1) : 0;
@@ -156,7 +173,7 @@ torch::Tensor UnifiedSpmmCsr(const torch::Tensor& indptr, const torch::Tensor& i
         static_cast<int32_t>(nnz), static_cast<int32_t>(ubBytes),
         static_cast<int32_t>(dtype), static_cast<int32_t>(reduceCode),
         static_cast<int32_t>(messageCode), static_cast<int32_t>(hasNan),
-        static_cast<int32_t>(batches)};
+        static_cast<int32_t>(batches), static_cast<int32_t>(emptyRowMode)};
     auto tiling = torch::tensor(hostTiling, torch::TensorOptions().dtype(at::kInt)).to(x.device());
     auto stream = c10_npu::getCurrentNPUStream(x.get_device()).stream();
     UnifiedSpmm(blocks, stream, features.data_ptr(), result.data_ptr(), ptr.data_ptr(),

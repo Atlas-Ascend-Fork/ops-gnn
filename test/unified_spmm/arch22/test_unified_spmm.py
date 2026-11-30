@@ -156,6 +156,50 @@ def test_copy_rhs(op, n, reduce):
     torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
 
 
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
+@pytest.mark.parametrize("reduce,empty_value", [
+    ("max", float("-inf")),
+    ("min", float("inf")),
+    ("max", 0.0),
+    ("min", 0.0),
+])
+def test_empty_row_value(op, dtype, reduce, empty_value):
+    ptr = torch.tensor([0, 0, 2, 2, 4])
+    idx = torch.tensor([0, 2, 1, 3])
+    x = ((torch.arange(5 * 7).reshape(5, 7) % 11) - 5).to(dtype)
+    expected = unified_spmm_reference(ptr, idx, x, reduce=reduce,
+                                      empty_value=empty_value)
+    got = op(ptr.npu(), idx.npu(), x.npu(), reduce=reduce,
+             empty_value=empty_value)
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+    # Rows 0 and 2 have no edges: they must carry the requested value.
+    if empty_value != 0.0:
+        assert bool((got.cpu()[[0, 2]] == empty_value).all())
+
+
+def test_empty_value_validation(op):
+    ptr = torch.tensor([0, 1], device="npu")
+    idx = torch.tensor([0], device="npu")
+    x = torch.ones(1, 4, dtype=torch.float32, device="npu")
+    with pytest.raises(RuntimeError, match="only supported for reduce"):
+        op(ptr, idx, x, reduce="sum", empty_value=float("-inf"))
+    with pytest.raises(RuntimeError, match="0, inf or -inf"):
+        op(ptr, idx, x, reduce="max", empty_value=1.5)
+    with pytest.raises(TypeError, match="float"):
+        op(ptr, idx, x, reduce="max", empty_value="x")
+
+
+def test_empty_value_zero_is_accepted_for_sum(op):
+    # Zero is the default empty-row output for every reduction, so an explicit
+    # 0 under sum is equivalent to omitting the argument (the docs say so).
+    ptr = torch.tensor([0, 1, 3])
+    idx = torch.tensor([0, 1, 2])
+    x = torch.arange(6, dtype=torch.float32).reshape(3, 2)
+    expected = unified_spmm_reference(ptr, idx, x, reduce="sum")
+    got = op(ptr.npu(), idx.npu(), x.npu(), reduce="sum", empty_value=0.0)
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("reduce", ["sum", "min", "max"])
 @pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
 def test_special_values(op, reduce, dtype):

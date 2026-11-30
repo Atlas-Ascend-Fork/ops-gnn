@@ -332,7 +332,8 @@ void BindArch22SpmmFamily(py::module_& m)
           py::arg("x"), py::arg("out") = py::none(), "CSR SpMM sum on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
     m.def("unified_spmm_csr", &opsgnn::UnifiedSpmmCsr, py::arg("indptr"), py::arg("indices"),
           py::arg("x"), py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
-          py::arg("out") = py::none(), "Unified two-dimensional CSR SpMM on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
+          py::arg("out") = py::none(), py::arg("empty_value") = py::none(),
+          "Unified two-dimensional CSR SpMM on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
     m.def("disjoint_union_coo", &opsgnn::DisjointUnionCoo, py::arg("sources"), py::arg("dests"),
           py::arg("num_rows"), py::arg("num_cols"),
           py::arg("datas") = std::vector<std::optional<torch::Tensor>>{},

@@ -35,6 +35,7 @@ class _SpmmRequest:
     out: Optional[torch.Tensor]
     rhs: Optional[torch.Tensor]
     batched: bool
+    empty_value: Optional[float] = None
 
 
 def _normalize_operands(x: Optional[torch.Tensor], rhs: Optional[torch.Tensor],
@@ -164,7 +165,8 @@ def _messages(indices: torch.Tensor, lhs: Optional[torch.Tensor],
 
 
 def _reduce_messages(indptr: torch.Tensor, messages: torch.Tensor,
-                     reduce: str) -> torch.Tensor:
+                     reduce: str,
+                     empty_value: Optional[float] = None) -> torch.Tensor:
     row_count = indptr.numel() - 1
     counts = indptr[1:] - indptr[:-1]
     shape = (row_count,) + tuple(messages.shape[1:])
@@ -206,7 +208,11 @@ def _reduce_messages(indptr: torch.Tensor, messages: torch.Tensor,
             rows.append(messages[start:end].max(dim=0).values)
         else:
             rows.append(messages[start:end].min(dim=0).values)
-    return torch.stack(rows, dim=0)
+    result = torch.stack(rows, dim=0)
+    if empty_value not in (None, 0.0):
+        mask = (counts == 0).reshape((-1,) + (1,) * (result.dim() - 1))
+        result = torch.where(mask, torch.full_like(result, empty_value), result)
+    return result
 
 
 def _write_out(result: torch.Tensor, out: Optional[torch.Tensor],
@@ -223,6 +229,26 @@ def _write_out(result: torch.Tensor, out: Optional[torch.Tensor],
     return out
 
 
+def _normalize_empty_value(request: _SpmmRequest) -> Optional[float]:
+    """Validate ``empty_value``; return the float form (or None)."""
+    value = request.empty_value
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("empty_value must be a float")
+    value = float(value)
+    if value == 0.0:
+        # Zero is the default empty-row output for every reduction, so an
+        # explicit 0 stays equivalent to omitting the argument.
+        return 0.0
+    if request.reduce not in ("max", "min"):
+        raise RuntimeError(
+            "empty_value is only supported for reduce='max' or 'min'")
+    if value not in (float("inf"), float("-inf")):
+        raise RuntimeError("empty_value must be 0, inf or -inf")
+    return value
+
+
 def _run_copy_lhs_kernel(request: _SpmmRequest, lhs: torch.Tensor,
                          grad_required: bool) -> Optional[torch.Tensor]:
     if grad_required or request.op != "copy_lhs":
@@ -230,23 +256,24 @@ def _run_copy_lhs_kernel(request: _SpmmRequest, lhs: torch.Tensor,
     if request.batched:
         if lhs.dim() != 3:
             return None
-        if lhs.dtype == torch.float16 and request.reduce in _NATIVE_REDUCES:
+        if lhs.dtype == torch.float16 and request.reduce in _NATIVE_REDUCES \
+                and request.empty_value in (None, 0.0):
             implementation = _FP16_COPY_LHS_IMPL[request.reduce]
             return implementation(request.indptr, request.indices, lhs, request.out)
         if lhs.dtype == torch.float32 and request.reduce in _NATIVE_REDUCES:
             return _pybind.unified_spmm_csr(
                 request.indptr, request.indices, lhs, request.op,
-                request.reduce, request.out)
+                request.reduce, request.out, request.empty_value)
         return None
     if lhs.dim() != 2 or request.reduce not in _NATIVE_REDUCES:
         return None
-    if lhs.dtype == torch.float16:
+    if lhs.dtype == torch.float16 and request.empty_value in (None, 0.0):
         implementation = _FP16_COPY_LHS_IMPL[request.reduce]
         return implementation(request.indptr, request.indices, lhs, request.out)
     if lhs.dtype == torch.float32:
         return _pybind.unified_spmm_csr(
             request.indptr, request.indices, lhs, request.op,
-            request.reduce, request.out)
+            request.reduce, request.out, request.empty_value)
     return None
 
 
@@ -258,7 +285,7 @@ def _run_copy_rhs_kernel(request: _SpmmRequest, edge: torch.Tensor,
     if supported and request.reduce != "mean":
         return _pybind.unified_spmm_csr(
             request.indptr, request.indices, edge, request.op,
-            request.reduce, request.out)
+            request.reduce, request.out, request.empty_value)
     return None
 
 
@@ -273,6 +300,7 @@ def _spmm(request: _SpmmRequest) -> torch.Tensor:
             f"{api}: op must be copy_lhs, copy_rhs, add, sub, mul or div")
     if not isinstance(request.reduce, str) or request.reduce not in _REDUCE_OPS:
         raise RuntimeError(f"{api}: reduce must be sum, max, min or mean")
+    _normalize_empty_value(request)
     lhs, edge = _normalize_operands(request.x, request.rhs, request.op)
     grad_required = any(
         value is not None and value.requires_grad for value in (lhs, edge))
@@ -291,15 +319,17 @@ def _spmm(request: _SpmmRequest) -> torch.Tensor:
         raise RuntimeError("copy_rhs supports only float32")
     _validate_csr(request.indptr, request.indices, lhs, edge)
     messages = _messages(request.indices, lhs, edge, request.op)
-    result = _reduce_messages(request.indptr, messages, request.reduce)
+    result = _reduce_messages(request.indptr, messages, request.reduce,
+                              request.empty_value)
     return _write_out(result, request.out, grad_required)
 
 
 def _parse_call_options(api: str, args: tuple, kwargs: dict) -> tuple:
-    names = ("op", "reduce", "out", "rhs")
+    names = ("op", "reduce", "out", "rhs", "empty_value")
     if len(args) > len(names):
-        raise TypeError(f"{api} accepts at most seven positional arguments")
-    options = {"op": "copy_lhs", "reduce": "sum", "out": None, "rhs": None}
+        raise TypeError(f"{api} accepts at most eight positional arguments")
+    options = {"op": "copy_lhs", "reduce": "sum", "out": None, "rhs": None,
+               "empty_value": None}
     for name, value in zip(names, args):
         if name in kwargs:
             raise TypeError(f"{api} got multiple values for argument '{name}'")
@@ -309,7 +339,8 @@ def _parse_call_options(api: str, args: tuple, kwargs: dict) -> tuple:
         name = sorted(unexpected)[0]
         raise TypeError(f"{api} got an unexpected keyword argument '{name}'")
     options.update(kwargs)
-    return options["op"], options["reduce"], options["out"], options["rhs"]
+    return (options["op"], options["reduce"], options["out"], options["rhs"],
+            options["empty_value"])
 
 
 def spmm(indptr: torch.Tensor, indices: torch.Tensor,
@@ -321,8 +352,11 @@ def spmm(indptr: torch.Tensor, indices: torch.Tensor,
     For compatibility, ``copy_rhs`` also accepts its edge features through
     ``x``. Supported message operations are ``copy_lhs``, ``copy_rhs``,
     ``add``, ``sub``, ``mul`` and ``div``; reductions are ``sum``, ``max``,
-    ``min`` and ``mean``.
+    ``min`` and ``mean``. ``empty_value`` sets the value written for a row
+    without edges under ``max``/``min`` (default 0; ``-inf``/``inf`` request
+    the reduction identity).
     """
-    op, reduce, out, rhs = _parse_call_options("spmm", args, kwargs)
-    request = _SpmmRequest(indptr, indices, x, op, reduce, out, rhs, False)
+    op, reduce, out, rhs, empty_value = _parse_call_options("spmm", args, kwargs)
+    request = _SpmmRequest(indptr, indices, x, op, reduce, out, rhs, False,
+                           empty_value)
     return _spmm(request)

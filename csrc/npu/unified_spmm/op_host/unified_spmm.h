@@ -18,6 +18,7 @@ namespace opsgnn {
 torch::Tensor UnifiedSpmmCsr(const torch::Tensor& indptr, const torch::Tensor& indices,
                              const torch::Tensor& x, const std::string& op,
                              const std::string& reduce,
-                             const std::optional<torch::Tensor>& out);
+                             const std::optional<torch::Tensor>& out,
+                             const std::optional<double>& emptyValue = std::nullopt);
 
 }  // namespace opsgnn

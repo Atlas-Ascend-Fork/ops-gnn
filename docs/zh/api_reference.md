@@ -1652,7 +1652,7 @@ CPU 参考生成不计作 NPU 比较，比较次数不等于唯一测试数，�
 ```python
 ops_gnn.spmm(
     indptr, indices, x=None, op="copy_lhs", reduce="sum",
-    out=None, rhs=None
+    out=None, rhs=None, empty_value=None
 ) -> Tensor
 ```
 
@@ -1666,10 +1666,11 @@ ops_gnn.spmm(
 - `op`：`copy_lhs`、`copy_rhs`、`add`、`sub`、`mul` 或 `div`。
 - `reduce`：`sum`、`max`、`min` 或 `mean`。
 - `out`：可选输出；输入需要梯度时不允许指定 `out`。
+- `empty_value`：`max`/`min` 下空行（无入边）的输出值，取 `0`、`inf` 或 `-inf`；省略等价于 `0`。`sum`/`mean` 只允许省略或 `0`。
 
 `copy_lhs` 使用 `x[indices]`，`copy_rhs` 直接使用边特征；二元操作计算
 `op(x[indices], rhs)`，支持 PyTorch 广播。输入可以是一维标量特征或二维特征。
-空 CSR 行输出零。
+空 CSR 行在 `max`/`min` 下默认输出零，可用 `empty_value` 改为归约单位元（`-inf`/`inf`）。
 
 ```python
 from ops_gnn import spmm
@@ -1682,7 +1683,7 @@ y = spmm(ptr, idx, node_features, rhs=edge_features,
 不需要梯度且形状、dtype 满足 Kernel 条件的 `copy_lhs/copy_rhs + sum/max/min`
 优先使用迁移的 NPU Kernel；二元消息、`mean`、高维特征和需要梯度的调用使用
 可求导的 NPU Tensor 组合实现。`copy_rhs` 仅支持 float32；其他路径支持 float16
-和 float32。
+和 float32。`empty_value` 在 float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效；float16 内核只支持 0，非零取值会走 Tensor 组合实现。
 
 ### bspmm — 批量 CSR 通用聚合
 

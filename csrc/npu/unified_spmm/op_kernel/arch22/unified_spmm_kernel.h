@@ -33,6 +33,7 @@ public:
         message = tiling->message;
         hasNan = tiling->hasNan;
         batchCount = tiling->batchCount;
+        emptyRowMode = tiling->emptyRowMode;
         startRow = 0;
         localRowCount = 0;
 
@@ -55,6 +56,18 @@ public:
     }
 
 private:
+    // Row without edges: write the caller-selected identity (max/min) or zero.
+    __aicore__ inline DType EmptyRowValue() const
+    {
+        if (emptyRowMode == UNIFIED_SPMM_EMPTY_NEG_INF) {
+            return DType(-__builtin_huge_valf());
+        }
+        if (emptyRowMode == UNIFIED_SPMM_EMPTY_POS_INF) {
+            return DType(__builtin_huge_valf());
+        }
+        return DType(0.0f);
+    }
+
     __aicore__ inline bool IsInvalidTiling(uint32_t ubBytes) const
     {
         if (ubBytes <= UNIFIED_UB_RESERVED || N == 0 || batchCount == 0) {
@@ -131,7 +144,7 @@ private:
         AscendC::LocalTensor<DType> accum = accumQueue.AllocTensor<DType>();
         uint32_t degree = edgeEnd - edgeBegin;
         if (degree == 0) {
-            AscendC::Duplicate<DType>(accum, DType(0.0f), rowAlignedElems);
+            AscendC::Duplicate<DType>(accum, EmptyRowValue(), rowAlignedElems);
         } else if constexpr (sizeof(DType) == sizeof(uint16_t)) {
             ProcessFp16(accum, edgeBegin, edgeEnd, batch);
         } else {
@@ -276,7 +289,7 @@ private:
         accumQueue.FreeTensor(accum);
     }
 
-    uint32_t M, K, N, nnz, reduce, message, hasNan, batchCount;
+    uint32_t M, K, N, nnz, reduce, message, hasNan, batchCount, emptyRowMode;
     uint32_t startRow, localRowCount, rowBytes, rowAlignedBytes, rowAlignedElems;
     uint32_t rowF32Bytes, batchSize;
     AscendC::TQue<AscendC::TPosition::VECOUT, UNIFIED_BUFFER_NUM> accumQueue;

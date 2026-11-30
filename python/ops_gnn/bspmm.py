@@ -23,6 +23,7 @@ def bspmm(indptr: torch.Tensor, indices: torch.Tensor,
     inserted immediately after the item axis. The supported message
     operations and reductions are the same as :func:`ops_gnn.spmm`.
     """
-    op, reduce, out, rhs = _parse_call_options("bspmm", args, kwargs)
-    request = _SpmmRequest(indptr, indices, x, op, reduce, out, rhs, True)
+    op, reduce, out, rhs, empty_value = _parse_call_options("bspmm", args, kwargs)
+    request = _SpmmRequest(indptr, indices, x, op, reduce, out, rhs, True,
+                           empty_value)
     return _spmm(request)

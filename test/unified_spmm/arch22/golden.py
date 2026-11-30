@@ -49,17 +49,17 @@ def _sum_or_mean(rows, degrees, values, shape, reduce):
     return result
 
 
-def _min_or_max(rows, degrees, values, shape, reduce):
+def _min_or_max(rows, degrees, values, shape, reduce, empty_value=0.0):
     initial = -float("inf") if reduce == "max" else float("inf")
     result = torch.full(shape, initial, dtype=values.dtype, device=values.device)
     index = rows.reshape((-1,) + (1,) * (values.dim() - 1)).expand_as(values)
     reduction = "amax" if reduce == "max" else "amin"
     result.scatter_reduce_(0, index, values, reduce=reduction, include_self=True)
-    result[degrees == 0] = 0
+    result[degrees == 0] = empty_value
     return result
 
 
-def _reduce_values(indptr, values, reduce):
+def _reduce_values(indptr, values, reduce, empty_value=0.0):
     row_count = indptr.numel() - 1
     degrees = (indptr[1:] - indptr[:-1]).long()
     rows = torch.repeat_interleave(
@@ -69,15 +69,15 @@ def _reduce_values(indptr, values, reduce):
     if reduce in ("sum", "mean"):
         return _sum_or_mean(rows, degrees, compute, shape, reduce)
     if reduce in ("max", "min"):
-        return _min_or_max(rows, degrees, compute, shape, reduce)
+        return _min_or_max(rows, degrees, compute, shape, reduce, empty_value)
     raise ValueError(f"unsupported reduction: {reduce}")
 
 
 def unified_spmm_reference(indptr, indices, x, *args, **kwargs):
-    names = ("reduce", "op", "rhs")
+    names = ("reduce", "op", "rhs", "empty_value")
     if len(args) > len(names):
-        raise TypeError("unified_spmm_reference accepts at most six positional arguments")
-    options = {"reduce": "sum", "op": "copy_lhs", "rhs": None}
+        raise TypeError("unified_spmm_reference accepts at most seven positional arguments")
+    options = {"reduce": "sum", "op": "copy_lhs", "rhs": None, "empty_value": None}
     for name, value in zip(names, args):
         if name in kwargs:
             raise TypeError(f"multiple values for argument '{name}'")
@@ -88,5 +88,6 @@ def unified_spmm_reference(indptr, indices, x, *args, **kwargs):
         raise TypeError(f"unexpected keyword argument '{name}'")
     options.update(kwargs)
     values = _message_values(indices, x, options["op"], options["rhs"])
-    result = _reduce_values(indptr, values, options["reduce"])
+    empty_value = 0.0 if options["empty_value"] is None else float(options["empty_value"])
+    result = _reduce_values(indptr, values, options["reduce"], empty_value)
     return result.to(values.dtype)

@@ -18,6 +18,11 @@ constexpr uint32_t UNIFIED_SPMM_REDUCE_MAX = 1;
 constexpr uint32_t UNIFIED_SPMM_REDUCE_MIN = 2;
 constexpr uint32_t UNIFIED_SPMM_COPY_LHS = 0;
 constexpr uint32_t UNIFIED_SPMM_COPY_RHS = 1;
+// Value written for a row without edges under max/min. The reduction identity is
+// what DGL's native FP32 kernel writes; zero is what its FP16 kernel writes.
+constexpr uint32_t UNIFIED_SPMM_EMPTY_ZERO = 0;
+constexpr uint32_t UNIFIED_SPMM_EMPTY_NEG_INF = 1;
+constexpr uint32_t UNIFIED_SPMM_EMPTY_POS_INF = 2;
 
 struct UnifiedSpmmTilingData {
     uint32_t numDstRows;
@@ -30,4 +35,5 @@ struct UnifiedSpmmTilingData {
     uint32_t message;
     uint32_t hasNan;
     uint32_t batchCount;
+    uint32_t emptyRowMode;
 };

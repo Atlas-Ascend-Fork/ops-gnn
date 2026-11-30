@@ -1781,7 +1781,7 @@ for resource, special-value, and validation details.
 ```python
 ops_gnn.spmm(
     indptr, indices, x=None, op="copy_lhs", reduce="sum",
-    out=None, rhs=None
+    out=None, rhs=None, empty_value=None
 ) -> Tensor
 ```
 
@@ -1795,11 +1795,13 @@ tensors without depending on `DGLGraph`, `SparseMatrix`, or the DGL FFI.
 - `op`: `copy_lhs`, `copy_rhs`, `add`, `sub`, `mul`, or `div`.
 - `reduce`: `sum`, `max`, `min`, or `mean`.
 - `out`: optional output; it cannot be supplied when a feature requires gradients.
+- `empty_value`: value written for a row without edges under `max`/`min`; one of `0`, `inf` or `-inf`, and `None` means `0`. `sum`/`mean` accept only `None` or `0`.
 
 `copy_lhs` uses `x[indices]`, while `copy_rhs` uses edge features directly.
 Binary operations compute `op(x[indices], rhs)` with PyTorch broadcasting.
 Features may be one-dimensional scalars or two-dimensional tensors. Empty CSR
-rows produce zero.
+rows produce zero by default under `max`/`min`; pass `empty_value` to write the
+reduction identity (`-inf`/`inf`) instead.
 
 ```python
 from ops_gnn import spmm
@@ -1813,7 +1815,9 @@ No-gradient `copy_lhs/copy_rhs + sum/max/min` calls whose shapes and dtypes
 match a kernel path use the migrated NPU kernels. Binary messages, `mean`,
 higher-rank features, and calls requiring gradients use differentiable NPU
 tensor operations. `copy_rhs` supports float32; the other paths support float16
-and float32.
+and float32. `empty_value` is honoured directly by the float32
+`copy_lhs/copy_rhs` kernels; the float16 kernels only write 0, so a non-zero
+value takes the tensor-composition path.
 
 ### bspmm — General Batched CSR Aggregation
 
