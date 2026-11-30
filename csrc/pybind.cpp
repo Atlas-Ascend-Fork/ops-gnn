@@ -32,6 +32,7 @@
 #include "binary_elewise/op_host/binary_elewise.h"
 #include "coalesce/op_host/coalesce.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
+#include "coo_to_csr/op_host/coo_to_csr.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
@@ -436,6 +437,10 @@ void BindArch22(py::module_& m)
     BindSegmentCooValue(m);
     m.def("ind2ptr", &opsgnn::ind2ptr, py::arg("ind"), py::arg("M"),
           "Convert sorted row indices to CSR row pointer (NPU), same as torch_sparse.ind2ptr");
+    m.def("coo_to_csr", &opsgnn::CooToCsr, py::arg("row"), py::arg("col"), py::arg("num_rows"),
+          py::arg("data") = py::none(),
+          "Convert a COO edge list to CSR (indptr, indices, data) on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
           py::arg("op"), "Binary elementwise (array vs scalar) compare to 0/1 on NPU",
           py::call_guard<py::gil_scoped_release>());

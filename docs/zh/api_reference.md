@@ -1014,6 +1014,71 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 ---
 
+### coo_to_csr — COO 边表转 CSR
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持（当前只编译 arch22 内核）
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def coo_to_csr(
+    row: Tensor,
+    col: Tensor,
+    num_rows: int,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor, Tensor]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| row | Tensor | 输入 | 1-D `torch.int32`/`torch.int64` 行号，长度 `E`，取值在 `[0, num_rows)` |
+| col | Tensor | 输入 | 1-D 列号，与 `row` 同 dtype、同 device、同长度 |
+| num_rows | int | 输入 | CSR 行数，非负且不超过 `2**32 - 1` |
+| data | Optional[Tensor] | 输入 | 1-D 逐边数据，与 `row` 同 dtype、同 device、同长度；省略时输出数据为全局边号 |
+
+**返回值说明：**
+
+返回 `(indptr, indices, data)`，形状分别为 `[num_rows + 1]`、`[E]`、`[E]`，均为 1-D，
+与 `row` 同 dtype、同 device。
+
+**功能说明：**
+
+把 COO 边表按行稳定地转成 CSR：同一行内的边保持输入相对顺序，空行不产生条目，重复边不合并。
+`indptr` 由行直方图的主机端独占前缀和得到；`indices` 与 `data` 按 `indptr` 给出的游标回填。
+省略 `data` 时输出数据为每条边的全局编号，与 DGL 的 `COOToCSR` 一致。
+
+**注意事项：**
+
+- 行号必须在 `[0, num_rows)` 内；越界或负数会抛 `RuntimeError`（由 `indptr` 末项与 `E` 是否相等兜底检测）。
+- dtype 只支持 int32/int64，且 `row`/`col`/`data` 必须一致；int32 输入要求 `E <= INT32_MAX`。
+- 支持非连续输入，内部会在当前 stream 上连续化。
+- 结果只取决于输入，与 AIV 核数无关，可逐位比较；重复调用结果一致。
+- 算子不是纯异步：行直方图的独占前缀和在 Host 完成，且 scatter 回填是最后一次设备操作，调用返回前会等待设备完成。
+- 大规模行数会按 UB 容量分成多个 band 重复两趟内核，带宽随 `num_rows / band` 增长。
+- 不跟踪 DGL 的 `row_sorted`/`col_sorted` 标志；调用方如需保留请自行维护。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([2, 0, 2], dtype=torch.int64, device='npu')
+col = torch.tensor([1, 0, 3], dtype=torch.int64, device='npu')
+indptr, indices, data = ops_gnn.coo_to_csr(row, col, 4)
+# indptr   -> tensor([0, 1, 1, 3, 3], device='npu:0')
+# indices  -> tensor([0, 1, 3], device='npu:0')
+# data     -> tensor([1, 0, 2], device='npu:0')
+```
+
+---
+
 ### index_sort — 稳定索引排序
 
 **产品支持情况：**

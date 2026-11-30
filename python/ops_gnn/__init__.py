@@ -81,6 +81,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .scatter_logsumexp import scatter_logsumexp
     from .disjoint_union_coo import disjoint_union_coo
     from .coalesce import coalesce
+    from .coo_to_csr import coo_to_csr
     from .scatter_std import scatter_std
     from .edge_softmax import edge_softmax
     from .sddmm_csr import sddmm_csr
@@ -119,6 +120,7 @@ if _pybind.npu_arch == 'dav-2201':
         'coo_has_duplicate',
         'disjoint_union_coo',
         'coalesce',
+        'coo_to_csr',
         'nearest',
         'segment_csr', 'segment_sum_csr', 'segment_add_csr',
         'segment_mean_csr', 'segment_min_csr', 'segment_max_csr',

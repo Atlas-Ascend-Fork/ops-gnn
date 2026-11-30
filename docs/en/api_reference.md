@@ -1081,6 +1081,72 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 ---
 
+### coo_to_csr — COO Edge List to CSR
+
+**Product support:**
+
+- <term>Ascend 950PR&950DT series</term>: not supported (only the arch22 kernel is built)
+- <term>Atlas A3 series</term>: supported
+- <term>Atlas A2 series</term>: supported
+
+**Signature:**
+
+```python
+def coo_to_csr(
+    row: Tensor,
+    col: Tensor,
+    num_rows: int,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor, Tensor]:
+```
+
+**Arguments:**
+
+| Argument | Type | In/Out | Description |
+|------|------|------|------|
+| row | Tensor | input | 1-D `torch.int32`/`torch.int64` row ids of length `E`, each in `[0, num_rows)` |
+| col | Tensor | input | 1-D column ids with the same dtype, device and length as `row` |
+| num_rows | int | input | Number of CSR rows, non-negative and at most `2**32 - 1` |
+| data | Optional[Tensor] | input | 1-D per-edge values with the same dtype/device/length as `row`; omitted means the output data is the global edge id |
+
+**Returns:**
+
+`(indptr, indices, data)` with shapes `[num_rows + 1]`, `[E]` and `[E]`, all 1-D on the
+same NPU and with the same dtype as `row`.
+
+**Description:**
+
+Converts a COO edge list into CSR while keeping the input order inside every row: empty rows produce
+no entry and duplicate edges are not merged. `indptr` is the host-side exclusive scan of the per-row
+histogram; `indices` and `data` are written at the cursors it defines. Without `data` the output
+data is the global edge id of every entry, matching DGL's `COOToCSR`.
+
+**Notes:**
+
+- Row ids must lie in `[0, num_rows)`; an out-of-range or negative id raises `RuntimeError` (detected by comparing the last `indptr` entry with `E`).
+- Only int32/int64 are supported, and `row`/`col`/`data` must agree; int32 inputs require `E <= INT32_MAX`.
+- Non-contiguous inputs are accepted and made contiguous on the current stream.
+- The result depends on the input alone, not on the number of AIVs, and is bit-comparable; repeated calls agree.
+- The operator is not fully asynchronous: the exclusive scan runs on the host and the scatter is the last device pass, so the call waits for the device before returning.
+- Large row counts are split into multiple bands that replay both kernels; the cost grows with `num_rows / band`.
+- DGL's `row_sorted`/`col_sorted` flags are not tracked; a caller that needs them keeps them itself.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([2, 0, 2], dtype=torch.int64, device='npu')
+col = torch.tensor([1, 0, 3], dtype=torch.int64, device='npu')
+indptr, indices, data = ops_gnn.coo_to_csr(row, col, 4)
+# indptr   -> tensor([0, 1, 1, 3, 3], device='npu:0')
+# indices  -> tensor([0, 1, 3], device='npu:0')
+# data     -> tensor([1, 0, 2], device='npu:0')
+```
+
+---
+
 ### index_sort — Stable Index Sort
 
 **Product support:**
