@@ -11,11 +11,14 @@
 The CSR graph layout describes the groups, so the call surface follows
 ``dgl.nn.functional.edge_softmax``::
 
-    edge_softmax(src, indptr)
+    edge_softmax(src, indptr, edge_ids=None)
 
 ``indptr`` is the row pointer of a CSR graph over the source nodes, ``src`` has
 ``indptr[-1]`` rows - one per edge - and the reducer normalizes the edges of
-every destination node::
+every destination node. DGL's CSC representation can store edges in a different
+order from the original edge IDs; in that case ``edge_ids[position]`` is the
+original ID of the edge at ``position``, matching DGL's ``csr.data``. Without
+a mapping, or after gathering the source into CSR order, the normalization is::
 
     out[e] = exp(src[e] - max_i) / sum_{j in [indptr[i], indptr[i+1])} exp(src[j] - max_i)
 
@@ -68,9 +71,8 @@ def _check_arguments(src: torch.Tensor, indptr: torch.Tensor) -> None:
             f"{src.device} and {indptr.device}")
     if src.device.type != "npu":
         raise RuntimeError(f"{_OP_NAME} requires Ascend NPU tensors")
-    if indptr.numel() < 2:
-        raise ValueError(
-            "indptr must contain at least two boundaries (one segment)")
+    if indptr.numel() < 1:
+        raise ValueError("indptr must contain at least one boundary")
     if src.size(0) > _INT32_MAX:
         raise ValueError(
             f"src.size(0) must fit the int32 range, got {src.size(0)}")
@@ -79,6 +81,26 @@ def _check_arguments(src: torch.Tensor, indptr: torch.Tensor) -> None:
             f"indptr describes more segments than the int32 range "
             f"({indptr.numel() - 1})")
     _check_indptr(indptr, src.size(0))
+
+
+def _check_edge_ids(edge_ids: torch.Tensor, src: torch.Tensor) -> None:
+    """Check the shape and placement of a DGL ``csr.data`` edge mapping."""
+    if not isinstance(edge_ids, torch.Tensor):
+        raise TypeError(
+            f"edge_ids must be a torch.Tensor, got {type(edge_ids).__name__}")
+    if edge_ids.dim() != 1:
+        raise ValueError(f"edge_ids must be 1-D, got {edge_ids.dim()}-D")
+    if edge_ids.dtype not in SUPPORTED_INDPTR_DTYPES:
+        raise TypeError(
+            f"edge_ids dtype must be int32 or int64, got {edge_ids.dtype}")
+    if edge_ids.device != src.device:
+        raise ValueError(
+            f"src and edge_ids must be on the same device, got "
+            f"{src.device} and {edge_ids.device}")
+    if edge_ids.numel() != src.size(0):
+        raise ValueError(
+            f"edge_ids length ({edge_ids.numel()}) must equal src.size(0) "
+            f"({src.size(0)})")
 
 
 def _check_indptr(indptr: torch.Tensor, rows: int) -> None:
@@ -141,23 +163,30 @@ def _edge_softmax_autograd() -> torch.autograd.Function:
 _EdgeSoftmax = _edge_softmax_autograd()
 
 
-def edge_softmax(src: torch.Tensor, indptr: torch.Tensor) -> torch.Tensor:
+def edge_softmax(src: torch.Tensor, indptr: torch.Tensor,
+                 edge_ids: torch.Tensor = None) -> torch.Tensor:
     """Normalize the edges of every CSR segment with a softmax on Ascend NPU.
 
     Args:
         src: Edge features on NPU with shape ``(E, ...)``. Supported dtypes are
-            ``float16``, ``float32`` and ``bfloat16``.
+            ``float16``, ``float32`` and ``bfloat16``. When ``edge_ids`` is
+            supplied, rows use original edge-ID order.
         indptr: 1-D ``int32``/``int64`` row pointer on the same NPU, of length
             ``segments + 1``. It must start at ``0``, be nondecreasing and end
-            at ``E``.
+            at ``E``. A zero-node graph uses the single boundary ``[0]``.
+        edge_ids: Optional 1-D ``int32``/``int64`` permutation of ``[0, E)`` on
+            the same NPU. Like DGL's ``csr.data``, ``edge_ids[position]`` maps
+            a CSR position to its original edge ID. The output is restored to
+            original edge-ID order. Sequential IDs take the direct kernel path.
 
     Returns:
         Tensor with the same shape, dtype and device as ``src``. An empty
         segment owns no edge, so it produces no output row.
 
     Raises:
-        TypeError: ``src``/``indptr`` has an unsupported type or dtype.
-        ValueError: Shape, pointer value or segment count is invalid.
+        TypeError: An input has an unsupported type or dtype.
+        ValueError: Shape, pointer value, edge mapping or segment count is
+            invalid.
         RuntimeError: Inputs are not on an Ascend NPU.
     """
     if not isinstance(src, torch.Tensor):
@@ -166,4 +195,15 @@ def edge_softmax(src: torch.Tensor, indptr: torch.Tensor) -> torch.Tensor:
         raise TypeError(
             f"indptr must be a torch.Tensor, got {type(indptr).__name__}")
     _check_arguments(src, indptr)
-    return _EdgeSoftmax.apply(src, indptr)
+    if edge_ids is None:
+        return _EdgeSoftmax.apply(src, indptr)
+    _check_edge_ids(edge_ids, src)
+
+    sequential = torch.arange(
+        edge_ids.numel(), dtype=edge_ids.dtype, device=edge_ids.device)
+    if torch.equal(edge_ids, sequential):
+        return _EdgeSoftmax.apply(src, indptr)
+
+    ids = edge_ids.contiguous()
+    csr_out = _EdgeSoftmax.apply(src.index_select(0, ids), indptr)
+    return torch.empty_like(src).index_copy(0, ids, csr_out)

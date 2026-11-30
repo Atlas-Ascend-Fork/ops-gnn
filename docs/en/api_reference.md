@@ -648,7 +648,7 @@ node), matching `dgl.nn.functional.edge_softmax`, on Ascend A2/A3 (arch22) and
 Ascend 950 (arch35):
 
 ```python
-edge_softmax(src, indptr)  # Tensor
+edge_softmax(src, indptr, edge_ids=None)  # Tensor
 ```
 
 `indptr` is the CSR row pointer, so the graph has `indptr.numel() - 1` segments
@@ -660,12 +660,17 @@ out[e] = exp(src[e] - max_i) / sum_{j in segment i} exp(src[j] - max_i)
 ```
 
 `max_i` is the maximum of segment `i`. Every trailing feature is normalized
-independently, and the output keeps the shape, dtype and device of `src`.
+independently, and the output keeps the shape, dtype and device of `src`. With
+`edge_ids`, `src` uses original edge-ID order and `edge_ids[position]` maps a
+CSR/CSC position to its original edge ID (DGL's `csr.data`). The implementation
+gathers into CSR order and scatters the result back to original edge-ID order;
+sequential IDs take the direct path without gather/scatter.
 
 | Parameter | Constraint |
 | --- | --- |
 | `src` | NPU tensor of shape `(E, ...)`; supports float16, float32 and bfloat16 |
-| `indptr` | 1-D int32/int64 tensor on the same device, of length `segments + 1` (at least 2, that is, at least one segment); it must start at `0`, be nondecreasing and end at `E` |
+| `indptr` | 1-D int32/int64 tensor on the same device, of length `segments + 1`; it must start at `0`, be nondecreasing and end at `E`; a zero-node graph uses `[0]` |
+| `edge_ids` | Optional 1-D int32/int64 tensor on the same device, of length `E`; must be a permutation of `[0, E)` |
 
 The operator reuses the device kernel of `scatter_softmax`
 (`csrc/npu/scatter_softmax/op_kernel/common`) with its compile-time CSR mode,
@@ -678,9 +683,10 @@ segment boundary costs one `indptr` read (a core locates its first row with a
 binary search), instead of materialising an `E`-long index as
 `ptr2ind` + `scatter_softmax` does.
 
-Edge cases follow `torch.softmax`: an empty segment owns no edge and produces no
-output; a one-edge segment produces `1`; a segment holding `+inf` makes that
-feature column `NaN`; a segment holding `NaN` produces `NaN`.
+Edge cases follow `torch.softmax`: zero nodes (`indptr=[0]`) or zero edges return
+an empty output with the shape of `src`; an empty segment owns no edge and
+produces no output; a one-edge segment produces `1`; a segment holding `+inf`
+makes that feature column `NaN`; a segment holding `NaN` produces `NaN`.
 
 > Precision and cost: the reduction workspace holds
 > `segments x aligned trailing features` float32 values (the maximum and the

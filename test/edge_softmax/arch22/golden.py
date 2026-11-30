@@ -25,9 +25,15 @@ def labels(indptr):
         torch.arange(ptr.numel() - 1, dtype=torch.int64), ptr[1:] - ptr[:-1])
 
 
-def reference(src, indptr):
-    """Normalize every CSR segment of ``src`` along axis 0 in float64."""
-    return grouped_reference(src, labels(indptr), 0, indptr.numel() - 1)
+def reference(src, indptr, edge_ids=None):
+    """Normalize CSR segments and restore DGL's original edge-ID order."""
+    if edge_ids is None:
+        return grouped_reference(src, labels(indptr), 0, indptr.numel() - 1)
+    ids = edge_ids.to(torch.int64).cpu()
+    csr_src = src.index_select(0, ids)
+    csr_out = grouped_reference(
+        csr_src, labels(indptr), 0, indptr.numel() - 1)
+    return torch.empty_like(csr_out).index_copy(0, ids, csr_out)
 
 
 def gradient(src, indptr):

@@ -592,7 +592,7 @@ result = ops_gnn.scatter_std(src, index, dim=0, dim_size=2)
 的入边）计算边 softmax，语义与 `dgl.nn.functional.edge_softmax` 一致：
 
 ```python
-edge_softmax(src, indptr)  # Tensor
+edge_softmax(src, indptr, edge_ids=None)  # Tensor
 ```
 
 `indptr` 是 CSR 行指针，段数为 `indptr.numel() - 1`，`src` 第 0 维的长度为
@@ -603,12 +603,16 @@ out[e] = exp(src[e] - max_i) / sum_{j ∈ 段 i} exp(src[j] - max_i)
 ```
 
 其中 `max_i` 是段 `i` 的最大值；尾部特征逐元素独立归一化，输出形状、dtype 与
-设备均与 `src` 相同。
+设备均与 `src` 相同。提供 `edge_ids` 时，`src` 按原始边 ID 排列，
+`edge_ids[position]` 给出 CSR/CSC 位置对应的原始边 ID（即 DGL 的 `csr.data`）；
+实现先 gather 到 CSR 顺序，计算后 scatter 回原始边 ID 顺序。顺序映射不增加
+gather/scatter。
 
 | 参数 | 约束 |
 | --- | --- |
 | `src` | NPU 张量，形状 `(E, ...)`；支持 float16、float32、bfloat16 |
-| `indptr` | 同设备 1 维 int32/int64 张量，长度 `段数 + 1`（至少 2，即至少一个段）；必须以 0 开头、单调不减、末位等于 `E` |
+| `indptr` | 同设备 1 维 int32/int64 张量，长度 `段数 + 1`；必须以 0 开头、单调不减、末位等于 `E`；零节点图为 `[0]` |
+| `edge_ids` | 可选，同设备 1 维 int32/int64 张量，长度为 `E`，必须是 `[0, E)` 的排列 |
 
 实现复用 `scatter_softmax` 的设备内核（`csrc/npu/scatter_softmax/op_kernel/common`），
 以编译期 CSR 模式打开同一套五遍流水：前向三遍（段内求最大值 → 计算
@@ -618,8 +622,9 @@ out[e] = exp(src[e] - max_i) / sum_{j ∈ 段 i} exp(src[j] - max_i)
 用二分定位起点），不必像 `ptr2ind` + `scatter_softmax` 那样先物化一条 E 长的索引
 再读回内核。
 
-边界取值与 `torch.softmax` 一致：空段没有边，不产生输出；单边段输出 `1`；段内含
-`+inf` 时该特征列整列为 `NaN`；含 `NaN` 的段输出 `NaN`。
+边界取值与 `torch.softmax` 一致：零节点（`indptr=[0]`）或零边返回与 `src`
+同形状的空输出；空段没有边，不产生输出；单边段输出 `1`；段内含 `+inf` 时该
+特征列整列为 `NaN`；含 `NaN` 的段输出 `NaN`。
 
 > 精度与开销：归约工作区为 `段数 × 对齐后的尾部元素数` 个 float32（最大值与和
 > 各一份），与 `scatter_softmax` 的 `分组数 × 尾部元素数` 同阶；段内归约由 MTE3

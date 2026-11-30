@@ -38,8 +38,17 @@ CSR_CASES = [
     pytest.param([0, 2, 5], (5, 2, 3), id="three_dim"),
     pytest.param([0, 3, 9], (9, 4099), id="wide_features"),
     pytest.param([0, 0, 0], (0, 4), id="all_empty_segments"),
+    pytest.param([0], (0, 4), id="zero_nodes"),
     pytest.param(list(range(0, 3001, 3)), (3000, 2), id="many_small_segments"),
     pytest.param([0, 50000], (50000, 1), id="long_segment"),
+]
+
+# DGL's csr.data maps a CSC/CSR position to its original edge ID. Include the
+# identity permutation to protect the direct path as well as two real remaps.
+EDGE_ID_CASES = [
+    pytest.param([0, 1, 2, 3, 4, 5], id="sequential"),
+    pytest.param([5, 4, 3, 2, 1, 0], id="reversed"),
+    pytest.param([2, 0, 4, 1, 5, 3], id="non_sequential"),
 ]
 
 
@@ -66,6 +75,27 @@ class TestEdgeSoftmax:
         out = npu_api.edge_softmax(src.npu(), ptr.npu())
 
         assert_close(out, _golden.reference(src, ptr), dtype)
+
+    @pytest.mark.npu
+    @pytest.mark.parametrize("edge_ids", EDGE_ID_CASES)
+    @pytest.mark.parametrize("id_dtype", (torch.int32, torch.int64))
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_forward_with_edge_ids(self, npu_api, edge_ids, id_dtype, dtype):
+        src, ptr = _case([0, 2, 2, 5, 6], (6, 3), dtype)
+        ids = torch.tensor(edge_ids, dtype=id_dtype)
+
+        out = npu_api.edge_softmax(src.npu(), ptr.npu(), ids.npu())
+
+        assert_close(out, _golden.reference(src, ptr, ids), dtype)
+
+    @pytest.mark.npu
+    def test_zero_nodes_with_empty_edge_ids(self, npu_api):
+        src, ptr = _case([0], (0, 4), torch.float32)
+        ids = torch.tensor([], dtype=torch.int64)
+
+        out = npu_api.edge_softmax(src.npu(), ptr.npu(), ids.npu())
+
+        assert_close(out, _golden.reference(src, ptr, ids), torch.float32)
 
     @pytest.mark.npu
     @pytest.mark.parametrize("indptr,shape", CSR_CASES)
@@ -217,3 +247,28 @@ def test_invalid_arguments(npu_api, name):
         ptr = ptr.npu() if isinstance(ptr, torch.Tensor) else ptr
     with pytest.raises(error):
         npu_api.edge_softmax(src, ptr)
+
+
+def _invalid_edge_id_cases():
+    """Invalid DGL edge mappings and their public API error type."""
+    return {
+        "bad_type": ([0, 1, 2, 3], TypeError),
+        "bad_dtype": (
+            torch.tensor([0., 1., 2., 3.], dtype=torch.float32), TypeError),
+        "bad_rank": (torch.arange(4, dtype=torch.int32).view(4, 1), ValueError),
+        "length_mismatch": (torch.arange(3, dtype=torch.int32), ValueError),
+        "different_device": (torch.arange(4, dtype=torch.int32), ValueError),
+    }
+
+
+@pytest.mark.npu
+@pytest.mark.parametrize("name", sorted(_invalid_edge_id_cases()))
+def test_invalid_edge_ids(npu_api, name):
+    ids, error = _invalid_edge_id_cases()[name]
+    src = source((4, 2), torch.float32).npu()
+    ptr = torch.tensor([0, 2, 4], dtype=torch.int32).npu()
+    if name != "different_device" and isinstance(ids, torch.Tensor):
+        ids = ids.npu()
+
+    with pytest.raises(error):
+        npu_api.edge_softmax(src, ptr, ids)
