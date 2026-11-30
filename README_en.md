@@ -181,6 +181,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 |----------|-------------|----------------|---------------|
 | `gather_coo` | Expand source rows by sorted COO indices | NPU | [gather_coo — COO Row Expansion](docs/en/api_reference.md#gather_coo--coo-row-expansion) |
 | `gather_csr` | Expands segment features using CSR pointers | NPU | [gather_csr - CSR Segment Expansion](docs/en/api_reference.md#gather_csr---csr-segment-expansion) |
+| `segment_mm` | Segmented matmul: row blocks of `a` times the matching `b[r]` | NPU (A2/A3, arch22) | [segment_mm — Segmented Matmul](docs/en/api_reference.md#segment_mm--segmented-matmul) |
 | `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3, arch22) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
 | `fps` | torch_cluster-compatible farthest point sampling | NPU (Ascend 950) | [fps — Farthest Point Sampling](docs/en/api_reference.md#fps--farthest-point-sampling) |
 | `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |

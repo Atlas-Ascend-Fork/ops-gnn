@@ -43,6 +43,7 @@
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
+#include "segment_mm/op_host/segment_mm.h"
 #include "spadd/op_host/spadd.h"
 #include "spmm_max/op_host/spmm_max.h"
 #include "spmm_min/op_host/spmm_min.h"
@@ -427,6 +428,10 @@ void BindArch22(py::module_& m)
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
+    m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
+          py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
+          "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     m.def("gather_mm", &opsgnn::GatherMm, py::arg("a"), py::arg("b"),
           py::arg("idx_a") = py::none(), py::arg("idx_b") = py::none(),
           py::arg("out") = py::none(),

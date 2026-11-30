@@ -1503,6 +1503,70 @@ python test/gather_csr/arch35/benchmark_gather_csr.py --warmup 20 --iterations 1
 
 ---
 
+### segment_mm — Segmented Matmul
+
+**Signature:**
+
+```python
+def segment_mm(
+    a: Tensor,
+    b: Tensor,
+    seglen_a: Tensor,
+    b_trans: bool = False,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+Splits the rows of `a` into consecutive blocks given by `seglen_a`, multiplies
+each block by the matching matrix of `b`, and concatenates the results:
+
+```text
+C[0:L0]     = a[0:L0]     @ b[0]
+C[L0:L0+L1] = a[L0:L0+L1] @ b[1]
+...
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `a` | Tensor | `[N, k]`, float32, NPU |
+| `b` | Tensor | `[R, k, n]`, float32; with `b_trans=True` the layout is `[R, n, k]` and every `b[r]` is used transposed |
+| `seglen_a` | Tensor | Length-`R` int32/int64 block lengths, non-negative, summing to `N`; CPU or the same NPU |
+| `b_trans` | bool | Whether `b` stores its operands as `[R, n, k]` |
+| `out` | OptTensor | Pre-allocated `[N, n]`; must not alias an input |
+
+**Returns**: `[N, n]`, float32, on the input device.
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(18, 8, device="npu")
+b = torch.randn(4, 8, 6, device="npu")
+seglen = torch.tensor([10, 5, 0, 3], dtype=torch.int64)
+
+c = ops_gnn.segment_mm(a, b, seglen)          # [18, 6]
+```
+
+**Limitations**
+
+- float32 only; half/double are rejected with an explicit error.
+- Forward only, no autograd. Block lengths are read on the host, so each call
+  performs at most one device-to-host copy.
+- Zero-length blocks produce zeros; `k == 0` returns an all-zero result without
+  launching a kernel.
+- Rank, dtype, device, `len(seglen_a)`, `sum(seglen_a)`, non-negative lengths,
+  `k/n ≤ 65535` and the `out` shape/device/contiguity/gradient/aliasing rules are
+  validated. The segment-length checks also apply to degenerate shapes: `k == 0`,
+  `n == 0` and `N == 0` do not bypass them.
+- Inputs that require gradients are rejected (autograd is not supported, matching
+  the spmm family).
+- When the segment count is far above the Cube core count the per-segment host
+  launch dominates (about 6 µs per segment measured); batch such calls into fewer
+  invocations if that matters.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
+---
+
 ### gather_mm — Gather Matmul
 
 **Signature:**

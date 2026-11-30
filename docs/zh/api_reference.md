@@ -1415,6 +1415,61 @@ python test/gather_csr/arch35/benchmark_gather_csr.py --warmup 20 --iterations 1
 
 ---
 
+### segment_mm — 分段矩阵乘
+
+**函数签名：**
+
+```python
+def segment_mm(
+    a: Tensor,
+    b: Tensor,
+    seglen_a: Tensor,
+    b_trans: bool = False,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+按 `seglen_a` 把 `a` 的行切成连续块，每块与 `b` 中对应矩阵相乘，再把结果按行拼回：
+
+```text
+C[0:L0]     = a[0:L0]     @ b[0]
+C[L0:L0+L1] = a[L0:L0+L1] @ b[1]
+...
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `a` | Tensor | `[N, k]`，float32，NPU |
+| `b` | Tensor | `[R, k, n]`，float32；`b_trans=True` 时为 `[R, n, k]`，每个 `b[r]` 转置后参与乘法 |
+| `seglen_a` | Tensor | 长度 `R` 的 int32/int64，非负，元素和为 `N`；可在 CPU 或同一 NPU |
+| `b_trans` | bool | `b` 是否以转置形式 `[R, n, k]` 存储 |
+| `out` | OptTensor | 预分配输出 `[N, n]`；不得与输入共享存储 |
+
+**返回值**：`[N, n]`，float32，与输入同设备。
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(18, 8, device="npu")
+b = torch.randn(4, 8, 6, device="npu")
+seglen = torch.tensor([10, 5, 0, 3], dtype=torch.int64)
+
+c = ops_gnn.segment_mm(a, b, seglen)          # [18, 6]
+```
+
+**限制与说明**
+
+- 仅支持 float32；half/double 会被拒绝并给出明确错误。
+- 前向 only，无 autograd。块长度在 host 端读取，因此每次调用最多包含一次 device→host 拷贝。
+- 零长度块输出全零，`k == 0` 时直接返回全零输出，均不启动内核。
+- 校验 rank、dtype、设备、`len(seglen_a)`、`sum(seglen_a)`、非负长度、`k/n ≤ 65535`，以及 `out` 的形状/设备/连续/无梯度/不别名。段长校验对零维输入同样生效（`k == 0`、`n == 0`、`N == 0` 不会绕过）。
+- 输入带 `requires_grad` 时直接报错（不支持 autograd，与 spmm 系列一致）。
+- 段数远大于 Cube 核数时，逐段 host 发射开销会占主导（实测约 6 µs/段）；段数很大的场景建议合并为更少的调用。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
+---
+
 ### gather_mm — Gather 矩阵乘
 
 **函数签名：**

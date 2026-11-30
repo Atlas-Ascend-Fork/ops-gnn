@@ -54,6 +54,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .csr_row_wise_sampling_uniform_fused import csr_row_wise_sampling_uniform_fused
     from .fps import fps
     from .gather_csr import gather_csr
+    from .segment_mm import segment_mm
     from .gather_mm import gather_mm
     from .csr_transpose import csr_transpose
     from .index_sort import index_sort
@@ -103,6 +104,7 @@ if _pybind.npu_arch == 'dav-2201':
         'csr_row_wise_sampling_uniform_fused',
         'fps',
         'gather_csr',
+        'segment_mm',
         'gather_mm',
         'csr_transpose',
         'index_sort',
