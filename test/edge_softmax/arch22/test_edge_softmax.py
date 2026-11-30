@@ -214,6 +214,89 @@ class TestEdgeSoftmax:
         assert_close(out, composed.cpu(), torch.float32)
 
 
+    @pytest.mark.npu
+    @pytest.mark.parametrize("indptr,shape", CSR_CASES)
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_public_backward_matches_reference(self, npu_api, indptr, shape, dtype):
+        # The explicit backward entry, used by frameworks that own their own
+        # autograd: it must agree with the autograd path and with the analytic
+        # Jacobian.
+        src, ptr = _case(indptr, shape, dtype)
+        grad = source(shape, dtype)
+        if src.numel() == 0:
+            out = npu_api.edge_softmax(src.npu(), ptr.npu())
+            got = npu_api.edge_softmax_backward(out, grad.npu(), ptr.npu())
+            check(got.numel() == 0, "an empty source has an empty gradient")
+            return
+
+        src_npu = src.npu().requires_grad_(True)
+        out = npu_api.edge_softmax(src_npu, ptr.npu())
+        autograd_grad = torch.autograd.grad(out, src_npu, grad.npu())[0]
+
+        got = npu_api.edge_softmax_backward(out.detach(), grad.npu(), ptr.npu())
+
+        assert_close(got, autograd_grad.cpu(), dtype)
+
+        ref_src, ref_out = _golden.gradient(src, ptr)
+        ref_out.backward(grad.to(torch.float64))
+        assert_close(got, ref_src.grad, dtype)
+
+    @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_public_backward_skips_value_check(self, npu_api, dtype):
+        # `validate=False` is for callers that already checked this pointer in
+        # the forward; the result must still match the autograd path.
+        src, ptr = _case([0, 2, 5], (5, 3), dtype)
+        grad = source((5, 3), dtype)
+        src_npu = src.npu().requires_grad_(True)
+        out = npu_api.edge_softmax(src_npu, ptr.npu())
+        autograd_grad = torch.autograd.grad(out, src_npu, grad.npu())[0]
+        got = npu_api.edge_softmax_backward(out.detach(), grad.npu(), ptr.npu(),
+                                            validate=False)
+        assert_close(got, autograd_grad.cpu(), dtype)
+
+    @pytest.mark.npu
+    def test_public_backward_with_zero_probabilities(self, npu_api):
+        # exp(-80) underflows to zero against exp(80); the analytic backward
+        # must return zero for those edges instead of dividing by the result.
+        src = torch.tensor([0.0, 80.0, -80.0, 0.0],
+                           dtype=torch.float32).reshape(-1, 1)
+        ptr = torch.tensor([0, 4], dtype=torch.int32)
+        grad = torch.tensor([1.0, 2.0, 3.0, 4.0],
+                            dtype=torch.float32).reshape(-1, 1)
+        src_npu = src.npu().requires_grad_(True)
+        out = npu_api.edge_softmax(src_npu, ptr.npu())
+        check(bool((out.detach().cpu() == 0).any()),
+              "expected an underflowed zero probability")
+        expected = torch.autograd.grad(out, src_npu, grad.npu())[0]
+        got = npu_api.edge_softmax_backward(out.detach(), grad.npu(), ptr.npu())
+        assert_close(got, expected.cpu(), torch.float32)
+
+
+@pytest.mark.npu
+def test_invalid_backward_arguments(npu_api):
+    """The explicit backward rejects what the kernel cannot serve."""
+    src, ptr = _case([0, 2, 4], (4, 2), torch.float32)
+    out = npu_api.edge_softmax(src.npu(), ptr.npu())
+    grad = source((4, 2), torch.float32).npu()
+    ptr = ptr.npu()
+
+    cases = {
+        "output_type": ([[0.0]], grad, ptr, TypeError),
+        "grad_type": (out, [[0.0]], ptr, TypeError),
+        "grad_shape": (out, grad[:2], ptr, ValueError),
+        "grad_dtype": (out, grad.to(torch.float16), ptr, TypeError),
+        "grad_device": (out, grad.cpu(), ptr, ValueError),
+        # The pointer value check is on by default: a boundary that disagrees
+        # with the number of rows is rejected instead of faulting on device.
+        "bad_indptr_value": (
+            out, grad, torch.tensor([0, 5], dtype=torch.int32).npu(), ValueError),
+    }
+    for _, (output, grad_out, indptr, error) in cases.items():
+        with pytest.raises(error):
+            npu_api.edge_softmax_backward(output, grad_out, indptr)
+
+
 def _invalid_cases():
     """Argument tuples the public entry point must reject, with their error."""
     src = source((4, 2), torch.float32)

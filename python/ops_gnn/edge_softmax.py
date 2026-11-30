@@ -52,8 +52,15 @@ SUPPORTED_INDPTR_DTYPES = (torch.int32, torch.int64)
 _INT32_MAX = 2 ** 31 - 1
 
 
-def _check_arguments(src: torch.Tensor, indptr: torch.Tensor) -> None:
-    """Reject a call the device kernel cannot serve, before it launches."""
+def _check_arguments(src: torch.Tensor, indptr: torch.Tensor,
+                     check_values: bool = True) -> None:
+    """Reject a call the device kernel cannot serve, before it launches.
+
+    ``check_values=False`` skips the CSR pointer value check, which costs one
+    device-to-host synchronisation. A caller that already ran the forward with
+    the same pointer (autograd, or an explicit backward after a validated
+    forward) may skip it; every other check is host-only.
+    """
     if src.dim() < 1:
         raise ValueError("src must have at least one dimension")
     if src.dtype not in SUPPORTED_DTYPES:
@@ -80,7 +87,8 @@ def _check_arguments(src: torch.Tensor, indptr: torch.Tensor) -> None:
         raise ValueError(
             f"indptr describes more segments than the int32 range "
             f"({indptr.numel() - 1})")
-    _check_indptr(indptr, src.size(0))
+    if check_values:
+        _check_indptr(indptr, src.size(0))
 
 
 def _check_edge_ids(edge_ids: torch.Tensor, src: torch.Tensor) -> None:
@@ -207,3 +215,68 @@ def edge_softmax(src: torch.Tensor, indptr: torch.Tensor,
     ids = edge_ids.contiguous()
     csr_out = _EdgeSoftmax.apply(src.index_select(0, ids), indptr)
     return torch.empty_like(src).index_copy(0, ids, csr_out)
+
+
+def edge_softmax_backward(
+    output: torch.Tensor,
+    grad_out: torch.Tensor,
+    indptr: torch.Tensor,
+    *,
+    validate: bool = True,
+) -> torch.Tensor:
+    """Gradient of :func:`edge_softmax` with respect to its input.
+
+    The analytic segment Jacobian, for callers that run their own autograd::
+
+        grad_src[e] = output[e] * (grad_out[e]
+                                   - sum_{j in segment(e)} output[j] * grad_out[j])
+
+    Derived from the saved forward result, so no probability has to be
+    recovered by division. Both tensors are in the row order of the CSR that
+    ``indptr`` describes, and every trailing feature is differentiated
+    independently.
+
+    Args:
+        output: Forward result on NPU with shape ``(E, ...)``.
+        grad_out: Upstream gradient with the shape, dtype and device of
+            ``output``.
+        indptr: The forward CSR pointer, 1-D ``int32``/``int64`` on the same
+            NPU.
+        validate: Whether to check the ``indptr`` values. On by default. The
+            check costs one device-to-host synchronisation (about 0.25 ms,
+            independent of size), so a caller that already ran the forward with
+            this pointer - autograd, or a framework it drives - can turn it off;
+            the pointer must then be the one that produced ``output``.
+
+    Returns:
+        Tensor with the shape, dtype and device of ``output``.
+
+    Raises:
+        TypeError: ``output``/``grad_out``/``indptr`` has an unsupported type
+            or dtype.
+        ValueError: Shape or device is invalid.
+        RuntimeError: Inputs are not on an Ascend NPU.
+    """
+    for name, value in (("output", output), ("grad_out", grad_out),
+                        ("indptr", indptr)):
+        if not isinstance(value, torch.Tensor):
+            raise TypeError(f"{name} must be a torch.Tensor, "
+                            f"got {type(value).__name__}")
+    _check_arguments(output, indptr, check_values=validate)
+    if grad_out.shape != output.shape:
+        raise ValueError(
+            f"grad_out shape {tuple(grad_out.shape)} must match the forward "
+            f"output {tuple(output.shape)}")
+    if grad_out.dtype != output.dtype:
+        raise TypeError(
+            f"grad_out dtype {grad_out.dtype} must match the forward output "
+            f"{output.dtype}")
+    if grad_out.device != output.device:
+        raise ValueError(
+            f"grad_out device {grad_out.device} must match the forward output "
+            f"{output.device}")
+    if output.numel() == 0:
+        return torch.zeros_like(grad_out)
+    return _pybind.edge_softmax_backward(
+        output.contiguous(), grad_out.contiguous(),
+        indptr.to(torch.int32).contiguous())

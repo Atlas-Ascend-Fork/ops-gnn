@@ -648,6 +648,25 @@ result = ops_gnn.edge_softmax(src, indptr)
 > 测试位于 `test/edge_softmax/arch22/` 与 `test/edge_softmax/arch35/`，性能脚本为
 > 各自目录下的 `benchmark_edge_softmax.py`。
 
+需要自行实现 autograd（例如框架层接管反向）时，使用显式反向入口：
+
+```python
+edge_softmax_backward(output, grad_out, indptr)  # Tensor
+```
+
+`output` 是前向结果，`grad_out` 是其上游梯度（形状、dtype、设备均需与 `output`
+一致），`indptr` 为前向使用的同一份 CSR 指针。返回
+
+```text
+grad_src[e] = output[e] * (grad_out[e] - sum_{j ∈ 段 e} output[j] * grad_out[j])
+```
+
+梯度由保存的前向结果直接求出，不需要用除法反解概率，因此概率下溢到 0 时仍然正确。
+
+`indptr` 的取值默认会被校验（与前向一致，非法指针抛 `ValueError`）。该检查需要一次
+device→host 同步，约 0.25 ms 且与规模无关；只在前向已经用同一份指针校验过时可以传
+`validate=False` 跳过，此时必须保证传入的就是前向的那一份指针。
+
 ---
 
 ### radius / radius_graph — 半径内邻居搜索

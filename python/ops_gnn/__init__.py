@@ -83,7 +83,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .coalesce import coalesce
     from .coo_to_csr import coo_to_csr
     from .scatter_std import scatter_std
-    from .edge_softmax import edge_softmax
+    from .edge_softmax import edge_softmax, edge_softmax_backward
     from .sddmm_csr import sddmm_csr
     from .spmm import spmm
     from .coo_has_duplicate import coo_has_duplicate
@@ -131,6 +131,7 @@ if _pybind.npu_arch == 'dav-2201':
         'scatter_logsumexp',
         'scatter_std',
         'edge_softmax',
+        'edge_softmax_backward',
         'segment_coo', 'segment_sum_coo', 'segment_add_coo',
         'segment_mean_coo', 'segment_min_coo', 'segment_max_coo',
         'Tensor',
@@ -151,7 +152,7 @@ else:
     from .scatter_log_softmax import scatter_log_softmax
     from .scatter_logsumexp import scatter_logsumexp
     from .scatter_std import scatter_std
-    from .edge_softmax import edge_softmax
+    from .edge_softmax import edge_softmax, edge_softmax_backward
     from .gather_csr import gather_csr
     from .csr_transpose import csr_transpose
     from .fps import fps
@@ -217,6 +218,7 @@ else:
         'scatter_logsumexp',
         'scatter_std',
         'edge_softmax',
+        'edge_softmax_backward',
         'segment_coo',
         'segment_sum_coo',
         'segment_add_coo',

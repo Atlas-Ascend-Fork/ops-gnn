@@ -714,6 +714,27 @@ result = ops_gnn.edge_softmax(src, indptr)
 > Tests live in `test/edge_softmax/arch22/` and `test/edge_softmax/arch35/`, each
 > with its own `benchmark_edge_softmax.py`.
 
+When a framework runs its own autograd, the gradient is also available directly:
+
+```python
+edge_softmax_backward(output, grad_out, indptr)  # Tensor
+```
+
+`output` is the forward result, `grad_out` its upstream gradient (same shape,
+dtype and device), and `indptr` the same CSR pointer the forward used. It returns
+
+```text
+grad_src[e] = output[e] * (grad_out[e] - sum_{j in segment e} output[j] * grad_out[j])
+```
+
+The gradient is derived from the saved forward result, so no probability has to
+be recovered by division and an underflowed probability stays correct.
+
+The `indptr` values are checked by default, as in the forward (an invalid pointer
+raises `ValueError`). That check costs one device-to-host synchronisation, about
+0.25 ms regardless of size; pass `validate=False` to skip it when the forward
+already validated the same pointer, and then make sure it is that pointer.
+
 ---
 
 ### radius / radius_graph — Radius Neighbor Search

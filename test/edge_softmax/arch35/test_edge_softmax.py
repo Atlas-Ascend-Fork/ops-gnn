@@ -28,3 +28,4 @@ class TestEdgeSoftmax(_SHARED["TestEdgeSoftmax"]):
 # the subclass above does not carry it over; rebinding the already-parametrised
 # function keeps 950 running the same set of cases as arch22.
 test_invalid_arguments = _SHARED["test_invalid_arguments"]
+test_invalid_backward_arguments = _SHARED["test_invalid_backward_arguments"]
