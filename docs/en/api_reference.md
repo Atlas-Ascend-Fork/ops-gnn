@@ -2763,6 +2763,119 @@ ops_gnn.matrix_exp(batch, out=provided)  # writes into provided and returns the 
 
 See the [design document](../experiment/design/matrix_exp/matrix_exp算子设计文档_en.md) for implementation details.
 
+### coo_has_duplicate — COO Edge-Pair Duplicate Detection
+
+Reports whether a COO graph contains a repeated `(row, col)` edge pair, backing
+`g.is_multigraph` on NPU: a COO-only graph is a multigraph exactly when at least
+two edges share the same source and destination node ids.
+
+```python
+def coo_has_duplicate(row: Tensor, col: Tensor) -> bool:
+```
+
+| Parameter | Type | Direction | Description |
+|-----------|------|-----------|-------------|
+| row | Tensor | input | COO source node ids, a 1-D `torch.int32`/`torch.int64` NPU tensor of length E |
+| col | Tensor | input | COO destination node ids, 1-D with the same dtype, device and length as `row` |
+
+**Return value:**
+
+Returns a `bool`: `True` when the graph has a repeated `(row, col)` edge pair,
+`False` otherwise. `E < 2` always returns `False`.
+
+**Function description:**
+
+The computation runs entirely on the NPU and does not depend on dgl. On the
+dav-2201 (arch22 / 910B) build, when the maximum nonnegative node id is below
+4M (`2**22`), the default path is a **single-kernel, multi-block LSD
+(least-significant-digit) counting sort**: each block builds a private column
+histogram over its input slice, DMA-merges across blocks through Global
+Memory, and block 0 performs the merged-column prefix, stable scatter by
+column, row histogram/prefix and adjacent-equality duplicate check in the same
+kernel. This avoids global atomic accumulation and cross-kernel coordination,
+bypassing the dav-2201 multi-kernel launch fault and the AIV lack of global
+atomics. When the ids exceed 4M or the build is not dav-2201, the operator
+falls back to the memory-safe `HasDuplicatePacked`: it packs the ordered pair
+into an int64 key, sorts on device with `torch.sort`, and detects adjacent
+equal keys.
+
+**Implementation architecture:**
+
+- **Multi-block parallelism**: a single kernel with `blockDim = blocks`. The
+  default block count is `clamp(ceil(E/4096), 1, 16)`, defensively clamped to
+  at most 40, so it stays within the dav-2201 single-wave `SyncAll<true>()` AIV
+  block capacity (empirically B<=40 exits correctly, B>=41 deadlocks).
+- **Cross-block merge**: cross-block data flows exclusively through the DMA
+  engine (two hardware cross-block barriers `SyncAll<true>()`); no scalar
+  cross-core coordination.
+- **Block-count test hook**: the environment variable
+  `OPSGNN_COO_HAS_DUP_BLOCKS` (a positive integer in `[1, 40]`) is used only by
+  the test suite to exercise `n<B`/`n==B`/ragged-tail structure paths through
+  the public interface; out-of-range values fall back to the default block
+  count, never affecting the production default or mapping to a deadlocking
+  blockDim.
+- **Node budget**: `kMaxNodeCount = 4M` distinct node ids.
+
+**Notes:**
+
+- `row` and `col` must be 1-D, equal length, share the same dtype
+  (`torch.int32` or `torch.int64`) and device, and must be NPU tensors.
+- Node-id domain: the spec domain is nonnegative ids; the range is bounded by
+  `kMaxNodeCount` (4M) and the int64 packing overflow check. Mixed-signed
+  negative ids are not strongly validated (recorded as a non-issued hardening
+  suggestion).
+- The return is a synchronous host `bool`; the LSD path records the result via
+  a same-core scalar GM store by block 0 and the host reads it back with a
+  synchronizing device-to-host copy.
+
+**Usage example:**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu"
+row = torch.tensor([0, 1, 1, 2], dtype=torch.int64, device=device)
+col = torch.tensor([1, 0, 2, 1], dtype=torch.int64, device=device)
+print(ops_gnn.coo_has_duplicate(row, col))  # False
+
+row = torch.tensor([0, 1, 1, 1], dtype=torch.int64, device=device)
+col = torch.tensor([1, 0, 1, 1], dtype=torch.int64, device=device)
+print(ops_gnn.coo_has_duplicate(row, col))  # True: edge pair (1, 1) repeats
+```
+
+**Tests:** a single functional module
+`test/coo_has_duplicate/arch22/test_coo_has_duplicate.py`, independent of dgl,
+asserts every case through the public entry against the standalone PyTorch CPU
+reference `golden.py` (`cpu_reference`); 147 cases in total:
+
+- L0 acceptance (31): 12 edge classes x int32/int64, large graphs (200/1000
+  nodes, 500+5 repeated edges), a mixed duplicate-free large graph, and an
+  exhaustive sweep over <=3 nodes.
+- DGL `is_multigraph` semantic port (10): the official step-wise insertion case
+  and the dgl-ascend PR #51 reference scenarios.
+- Multi-block structure (71): `n == B` / `n < B` idle slices, cross-block
+  duplicate pairs and block windows past the node domain, driven through the
+  internal block-count hook, plus the host validation rejections.
+- White-box (35): the LSD/packed route boundary at the 4M id limit, radix
+  sub-window boundaries, block-count hook limits (valid upper bound 40,
+  out-of-range fallback) and the packed-key overflow guard.
+
+```bash
+export PYTHONPATH=$PWD/python
+export NPU_DEVICE_ID=0
+python -m pytest test/coo_has_duplicate/arch22 -v
+```
+
+The directory keeps the standard three-file layout (`golden.py`,
+`test_coo_has_duplicate.py` and `benchmark_coo_has_duplicate.py`). The
+performance script times the whole public call on five (edges, nodes) shapes
+over int32/int64 with both multigraph and duplicate-free inputs:
+
+```bash
+NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
+```
+
 ## Testing Guide
 
 ### Running Tests
@@ -2784,6 +2897,7 @@ pytest test/random_walk/arch35/test_random_walk.py -v
 pytest test/radius/arch35/test_radius.py -v
 pytest test/sparse/arch35/test_sparse.py -v
 pytest test/matrix_exp/arch35/test_matrix_exp.py -v
+pytest test/coo_has_duplicate/arch22 -v
 
 # Run the random_walk performance benchmark
 NPU_DEVICE_ID=<device_id> python test/random_walk/arch35/benchmark_random_walk.py

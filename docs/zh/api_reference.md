@@ -2567,6 +2567,81 @@ ops_gnn.matrix_exp(batch, out=provided)  # 写入 provided 并返回同一 Tenso
 
 实现设计见 [matrix_exp算子设计文档](../experiment/design/matrix_exp/matrix_exp算子设计文档.md)。
 
+---
+
+### coo_has_duplicate — COO 边对判重
+
+判断 COO 图是否含重复的 `(row, col)` 边对，支撑 NPU 上 `g.is_multigraph`：至少两条边共享相同的源、目标节点 id 时，该 COO-only 图为多重图。
+
+**函数签名：**
+
+```python
+def coo_has_duplicate(row: Tensor, col: Tensor) -> bool:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|-----------|------|
+| row | Tensor | 输入 | COO 源节点 id，1-D `torch.int32`/`torch.int64` NPU Tensor，长度 E |
+| col | Tensor | 输入 | COO 目标节点 id，1-D，dtype、device、长度与 `row` 一致 |
+
+**返回值说明：**
+
+返回 `bool`：存在重复 `(row, col)` 边对时为 `True`，否则 `False`。`E < 2` 恒返回 `False`。
+
+**功能说明：**
+
+计算完全在 NPU 上进行，不依赖 dgl。在 dav-2201（arch22/910B）构建上，非负节点 id 最大值小于 4M（`2**22`）时默认走**单 kernel 多 block 的 LSD（最低有效位）计数排序**：各 block 对输入分片构造私有列直方图，经 Global Memory DMA 跨 block 合并，block 0 在同一个 kernel 内完成合并直方图前缀、按列稳定散射、行直方图/前缀及相邻相等判重。此多块 LSD 链路避免使用全局原子累加与跨 kernel 协调，规避 dav-2201 的多 kernel 启动故障及 AIV 无全局原子累加限制。节点 id 超出 4M 或不在 dav-2201 时，回退到内存安全的 `HasDuplicatePacked`：将有序对打包为 int64 key，设备端 `torch.sort` 后相邻相等检测。
+
+**实现架构：**
+
+- **多块并行**：单 kernel `blockDim = blocks`。默认块数为 `clamp(ceil(E/4096), 1, 16)`，并防御性限幅不超过 40，确保落在 dav-2201 单波 `SyncAll<true>()` AIV 块容量内（实测 B≤40 正常、B≥41 越波死锁）。
+- **跨块合并**：跨 block 数据一律经 Global Memory DMA 合并（两次硬件跨块屏障 `SyncAll<true>()`），无标量跨核协调。
+- **块数测试钩子**：环境变量 `OPSGNN_COO_HAS_DUP_BLOCKS`（正整数，有效范围 `[1, 40]`）仅用于测试套件通过公共接口触发 `n<B`/`n==B`/分块尾等结构路径；越界值回落默认块数，不影响生产默认路径，任何取值都不会映射到死锁 blockDim。
+- **节点上限**：`kMaxNodeCount = 4M` distinct node ids。
+
+**注意事项：**
+
+- `row`、`col` 必须为 1-D、长度相等，dtype（`torch.int32` 或 `torch.int64`）与 device 相同，且必须位于 NPU。
+- 节点 id 约束：spec 域为非负 id，值域上限由 `kMaxNodeCount`（4M）与 int64 打包溢出检查共同约束；当前对混合符号负 id 无强校验（已记录为非下发加固建议）。
+- 返回为同步主机 `bool`；LSD 路径由 block 0 以同核标量 GM 写记录结果，host 经设备到主机同步副本读回。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu"
+row = torch.tensor([0, 1, 1, 2], dtype=torch.int64, device=device)
+col = torch.tensor([1, 0, 2, 1], dtype=torch.int64, device=device)
+print(ops_gnn.coo_has_duplicate(row, col))  # False
+
+row = torch.tensor([0, 1, 1, 1], dtype=torch.int64, device=device)
+col = torch.tensor([1, 0, 1, 1], dtype=torch.int64, device=device)
+print(ops_gnn.coo_has_duplicate(row, col))  # True：边对 (1, 1) 重复
+```
+
+**测试：** 单个功能测试模块 `test/coo_has_duplicate/arch22/test_coo_has_duplicate.py`，不依赖 dgl，全部用例经公共入口对照独立 PyTorch CPU 参考 `golden.py`（`cpu_reference`），共 147 项：
+
+- L0 功能（31）：12 类边场景 × int32/int64、大图（200/1000 节点、500+5 重复边）、无重复混合大图、≤3 节点小图穷举。
+- DGL `is_multigraph` 语义移植（10）：官方逐步累加用例与 dgl-ascend PR#51 参考场景。
+- 多块结构（71）：`n == B` / `n < B` 空闲分片、跨 block 重复边、越过节点域的空闲窗口边界（经内部块数钩子），以及 host 侧参数拦截。
+- 白盒（35）：4M id 上界的 LSD/打包路由边界、radix 子窗口边界、块数钩子边界（有效上界 40、越界回落）与 packed key 溢出 guard。
+
+```bash
+export PYTHONPATH=$PWD/python
+export NPU_DEVICE_ID=0
+python -m pytest test/coo_has_duplicate/arch22 -v
+```
+
+测试目录保持仓内标准三文件结构（`golden.py`、`test_coo_has_duplicate.py` 与 `benchmark_coo_has_duplicate.py`）。性能脚本按 5 组（边数、节点域）形状、int32/int64、多图与无重复输入，计时整个公共调用：
+
+```bash
+NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
+```
+
 ## 三、测试指南
 
 ### 运行测试
@@ -2588,6 +2663,7 @@ pytest test/random_walk/arch35/test_random_walk.py -v
 pytest test/radius/arch35/test_radius.py -v
 pytest test/sparse/arch35/test_sparse.py -v
 pytest test/matrix_exp/arch35/test_matrix_exp.py -v
+pytest test/coo_has_duplicate/arch22 -v
 
 # 运行 random_walk 性能测试
 NPU_DEVICE_ID=<device_id> python test/random_walk/arch35/benchmark_random_walk.py

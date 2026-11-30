@@ -31,6 +31,7 @@
 #include "common/spmm/host_proof_cache.h"
 #include "binary_elewise/op_host/binary_elewise.h"
 #include "coalesce/op_host/coalesce.h"
+#include "coo_has_duplicate/op_host/coo_has_duplicate.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
@@ -282,6 +283,27 @@ void RegisterSpadd(py::module_& m)
 }
 
 #ifdef OPSGNN_DAV_2201
+// The A2 scatter front end exposes the derived group metadata, the in-place
+// legality check and both forward entry points; kept together so BindArch22
+// stays within the oversized-function limit.
+void BindScatterA2(py::module_& m)
+{
+    m.def("scatter_index_stats", &opsgnn::scatter_index_stats, py::arg("index"),
+          py::call_guard<py::gil_scoped_release>());
+    m.def("scatter_check_out",
+          torch::wrap_pybind_function(
+              [](const torch::Tensor &out) { torch::autograd::check_inplace(out, out.requires_grad()); }),
+          py::arg("out"), "Check forward mutation legality without writing the output");
+    m.def("scatter_a2_forward", &opsgnn::scatter_a2_forward, py::arg("src"), py::arg("index"),
+          py::arg("dim"), py::arg("out"), py::arg("dim_size"), py::arg("reduce"),
+          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+    m.def("scatter_forward", &opsgnn::scatter_forward, py::arg("src"), py::arg("index"),
+          py::arg("dim"), py::arg("out"), py::arg("reduce"), py::arg("has_out"),
+          py::arg("hot_target") = -1,
+          "Forward reduction; hot_target is an arch35 hint and is unused by A2",
+          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+}
+
 void BindArch22Sampling(py::module_& m)
 {
     m.def("csr_row_wise_sampling_uniform_fused", &opsgnn::CsrRowWiseSamplingUniformFused,
@@ -364,6 +386,18 @@ void BindCoalesce(py::module_& m)
           "Coalesce (deduplicate and reduce) a COO edge list on Ascend NPU");
 }
 
+// Value-only segment_coo binding used by the arch22 Python wrapper.
+void BindSegmentCooValue(py::module_& m)
+{
+    m.def("segment_coo_value",
+          [](torch::Tensor src, torch::Tensor index, std::optional<torch::Tensor> out,
+             std::optional<int64_t> dimSize, int64_t reduce) {
+              return std::get<0>(segment_coo_forward(std::move(src), std::move(index),
+                                   std::move(out), dimSize, reduce, false));
+          }, py::arg("src"), py::arg("index"), py::arg("out"), py::arg("dim_size"),
+          py::arg("reduce"), py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+}
+
 void BindCsrRowWiseTopk(py::module_& m)
 {
     m.def("csr_row_wise_topk", &opsgnn::CsrRowWiseTopk,
@@ -374,6 +408,15 @@ void BindCsrRowWiseTopk(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// COO edge-pair duplicate detection (backs g.is_multigraph on NPU).
+void BindCooHasDuplicate(py::module_& m)
+{
+    m.def("coo_has_duplicate", &opsgnn::coo_has_duplicate,
+          py::arg("row"), py::arg("col"),
+          "Return whether the COO (row, col) graph contains a repeated (row, col) "
+          "edge pair on NPU (backs g.is_multigraph)");
+}
+
 void BindArch22(py::module_& m)
 {
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
@@ -381,29 +424,10 @@ void BindArch22(py::module_& m)
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
-    m.def("scatter_index_stats", &opsgnn::scatter_index_stats, py::arg("index"),
-          py::call_guard<py::gil_scoped_release>());
-    m.def("scatter_check_out",
-          torch::wrap_pybind_function(
-              [](const torch::Tensor &out) { torch::autograd::check_inplace(out, out.requires_grad()); }),
-          py::arg("out"), "Check forward mutation legality without writing the output");
-    m.def("scatter_a2_forward", &opsgnn::scatter_a2_forward, py::arg("src"), py::arg("index"),
-          py::arg("dim"), py::arg("out"), py::arg("dim_size"), py::arg("reduce"),
-          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
-    m.def("scatter_forward", &opsgnn::scatter_forward, py::arg("src"), py::arg("index"),
-          py::arg("dim"), py::arg("out"), py::arg("reduce"), py::arg("has_out"),
-          py::arg("hot_target") = -1,
-          "Forward reduction; hot_target is an arch35 hint and is unused by A2",
-          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+    BindScatterA2(m);
     BindSegmentCoo(m);
     BindSegmentLogSumExp(m);
-    m.def("segment_coo_value",
-          [](torch::Tensor src, torch::Tensor index, std::optional<torch::Tensor> out,
-             std::optional<int64_t> dimSize, int64_t reduce) {
-              return std::get<0>(segment_coo_forward(std::move(src), std::move(index),
-                                   std::move(out), dimSize, reduce, false));
-          }, py::arg("src"), py::arg("index"), py::arg("out"), py::arg("dim_size"),
-          py::arg("reduce"), py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+    BindSegmentCooValue(m);
     m.def("ind2ptr", &opsgnn::ind2ptr, py::arg("ind"), py::arg("M"),
           "Convert sorted row indices to CSR row pointer (NPU), same as torch_sparse.ind2ptr");
     m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
@@ -416,6 +440,7 @@ void BindArch22(py::module_& m)
     BindCsrRowWiseTopk(m);
     BindPerEtypeUniformSampling(m);
     BindCoalesce(m);
+    BindCooHasDuplicate(m);
     RegisterSpadd(m);
     RegisterSpspmm(m);
     RegisterFps(m);

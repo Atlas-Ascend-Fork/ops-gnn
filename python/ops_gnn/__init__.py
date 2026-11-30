@@ -83,6 +83,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .edge_softmax import edge_softmax
     from .sddmm_csr import sddmm_csr
     from .spmm import spmm
+    from .coo_has_duplicate import coo_has_duplicate
     from .spadd import spadd
     from .spspmm import spspmm
     from .nearest import nearest
@@ -111,6 +112,7 @@ if _pybind.npu_arch == 'dav-2201':
         'bspmm',
         'binary_elewise_l',
         'sddmm_csr',
+        'coo_has_duplicate',
         'disjoint_union_coo',
         'coalesce',
         'nearest',

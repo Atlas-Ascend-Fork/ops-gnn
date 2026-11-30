@@ -58,6 +58,7 @@ _deps
 bld/
 build/
 build_cmake/
+build_a2/
 _build/
 _build/
 *.cbp
