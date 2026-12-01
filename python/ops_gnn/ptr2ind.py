@@ -53,9 +53,10 @@ def ptr2ind(ptr: Tensor, num_edges: int) -> Tensor:
         tensor([2, 2, 4, 5, 5, 6], device='npu:0')
     """
     if _pybind.npu_arch != 'dav-2201':
+        num_edges = operator.index(num_edges)
         if not ptr.is_contiguous():
             ptr = ptr.contiguous()
-        return _pybind.ptr2ind(ptr, int(num_edges))
+        return _pybind.ptr2ind(ptr, num_edges)
     num_edges = operator.index(num_edges)
     if (ptr.device.type != 'npu' or ptr.layout != torch.strided
             or ptr.dtype != torch.int64):
