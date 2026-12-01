@@ -27,7 +27,7 @@ KERNEL_LABELS = {"A2": "A2-A3", "A3": "A2-A3", "A2-A3": "A2-A3", "950": "950"}
 BUILD_ENVIRONMENT = (
     "BUILD_DOCS", "NPU_ARCH", "TARGET_NPU_ARCH", "CANN_TARGET", "NPU_SMI_BIN",
     "OPSGNN_PREBUILT_DIR", "OPSGNN_PREBUILT_ROOT", "OPSGNN_SOURCE_ROOT",
-    "OPSGNN_CMAKE_BUILD_TYPE",
+    "OPSGNN_CMAKE_BUILD_TYPE", "OPSGNN_BUILD_EXPERIMENTAL",
 )
 
 
@@ -43,6 +43,7 @@ class TestPackaging(unittest.TestCase):
         cache = (
             f"NPU_ARCH:STRING={architecture}\n"
             f"CANN_TARGET:STRING={target}\n"
+            "OPSGNN_BUILD_EXPERIMENTAL:BOOL=ON\n"
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source}\n"
         )
         (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
@@ -68,6 +69,19 @@ class TestPackaging(unittest.TestCase):
         (package / "_pybind.so").write_bytes(b"obsolete unlabelled pybind")
         (package / "libopsgnn_npu_kernel.so").write_bytes(b"obsolete unlabelled kernel")
 
+    @staticmethod
+    def experimental_import_error(module_name):
+        import builtins
+
+        real_import = builtins.__import__
+
+        def importing(name, *args, **kwargs):
+            if name == "ops_gnn.experimental":
+                raise ModuleNotFoundError(f"No module named '{module_name}'", name=module_name)
+            return real_import(name, *args, **kwargs)
+
+        return importing
+
     def setUp(self):
         self.contexts = contextlib.ExitStack()
         self.addCleanup(self.contexts.close)
@@ -79,7 +93,7 @@ class TestPackaging(unittest.TestCase):
         self.contexts.enter_context(contextlib.redirect_stderr(self.output))
         self.case_number = 0
 
-    def load_setup(self, environment=None):
+    def load_setup(self, environment=None, experimental_ops=None):
         """Load the real setup script into an isolated package without compiling."""
         import setuptools
 
@@ -89,12 +103,28 @@ class TestPackaging(unittest.TestCase):
         package.mkdir(parents=True)
         (package / "__init__.py").write_text('"""Packaging fixture."""\n', encoding="utf-8")
         (directory / "setup.py").write_text("# Packaging fixture\n", encoding="utf-8")
+        shutil.copytree(PROJECT_ROOT / "experimental", directory / "experimental")
+        unbuilt = directory / "experimental" / "unbuilt_operator"
+        unbuilt.mkdir()
+        (unbuilt / "__init__.py").write_text("sentinel = True\n")
+        if experimental_ops is not None:
+            output = directory / "output"
+            output.mkdir()
+            for target, ops in experimental_ops.items():
+                architecture = "dav-3510" if target == "950" else "dav-2201"
+                (output / f"experimental_manifest_{target}.txt").write_text(
+                    f"OPSGNN_BUILD_EXPERIMENTAL=ON\nNPU_ARCH={architecture}\nCANN_TARGET={target}\n"
+                    + "".join(f"OP={name}\n" for name in ops))
+            common = directory / "experimental" / "common" / "nested"
+            common.mkdir(parents=True)
+            (common / "__init__.py").write_text("value = 1\n")
+            (common.parent / "__init__.py").write_text("from .nested import value\n")
         for name in ("MANIFEST.in", "README.md", "LICENSE"):
             shutil.copy2(PROJECT_ROOT / name, directory / name)
         os.chdir(directory)
         for variable in BUILD_ENVIRONMENT:
             os.environ.pop(variable, None)
-        os.environ["BUILD_DOCS"] = "1"
+        os.environ["BUILD_DOCS"] = "1" if experimental_ops is None else "0"
         os.environ.update(environment or {})
         metadata = {}
 
@@ -104,7 +134,11 @@ class TestPackaging(unittest.TestCase):
         with patch.object(setuptools, "setup", capture_setup):
             spec = importlib.util.spec_from_file_location("packaging_setup", PROJECT_ROOT / "setup.py")
             module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
+            if experimental_ops is None:
+                spec.loader.exec_module(module)
+            else:
+                with patch("subprocess.run"):
+                    spec.loader.exec_module(module)
         return module, metadata, directory
 
     def build_wheel(self, module, metadata, directory):
@@ -280,6 +314,143 @@ class TestPackaging(unittest.TestCase):
                 self.write_wheel_fixture(directory)
                 artifact = self.build_wheel(module, metadata, directory)
                 self.assert_wheel_contents(artifact, module.__version__, labels)
+
+    def test_experimental_manifests_only_use_selected_targets(self):
+        module, _, directory = self.load_setup({"CANN_TARGET": "950"})
+        output = directory / "output"
+        output.mkdir()
+        (output / "experimental_manifest_a2.txt").write_text(
+            "OPSGNN_BUILD_EXPERIMENTAL=ON\nNPU_ARCH=dav-2201\nCANN_TARGET=a2\nOP=obsolete\n")
+        current = output / "experimental_manifest_950.txt"
+        current.write_text("OPSGNN_BUILD_EXPERIMENTAL=ON\nNPU_ARCH=dav-3510\nCANN_TARGET=950\n")
+        self.assertEqual(module.experimental_op_names(), set())
+        with current.open("a") as handle:
+            handle.write("OP=current\nOP=common\n")
+        self.assertEqual(module.experimental_op_names(), {"current"})
+        module.BUILD_TARGETS = ("a2", "950")
+        self.assertEqual(module.experimental_op_names(), {"obsolete", "current"})
+        current.unlink()
+        with self.assertRaises(FileNotFoundError):
+            module.experimental_op_names()
+
+    def test_experimental_manifest_rejects_wrong_configuration(self):
+        module, _, directory = self.load_setup({"CANN_TARGET": "950"})
+        output = directory / "output"
+        output.mkdir()
+        manifest = output / "experimental_manifest_950.txt"
+        for config in (
+            "OPSGNN_BUILD_EXPERIMENTAL=OFF\nNPU_ARCH=dav-3510\nCANN_TARGET=950\n",
+            "OPSGNN_BUILD_EXPERIMENTAL=ON\nNPU_ARCH=dav-2201\nCANN_TARGET=a2\n",
+        ):
+            with self.subTest(config=config):
+                manifest.write_text(config)
+                with self.assertRaises(ValueError):
+                    module.experimental_op_names()
+
+    def test_experimental_off_wheel_removes_previous_package(self):
+        module, metadata, directory = self.load_setup({"OPSGNN_BUILD_EXPERIMENTAL": "OFF"})
+        self.write_wheel_fixture(directory)
+        distribution = module.BinaryDistribution(metadata)
+        build = distribution.get_command_obj("build")
+        build.ensure_finalized()
+        stale = Path(build.build_lib) / "ops_gnn" / "experimental" / "old.py"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale = True\n")
+        artifact = self.build_wheel(module, metadata, directory)
+        with ZipFile(artifact) as archive:
+            self.assertFalse(any(name.startswith("ops_gnn/experimental/")
+                                 for name in archive.namelist()))
+
+    def test_empty_target_wheel_keeps_common_and_excludes_unbuilt_operator(self):
+        module, metadata, directory = self.load_setup(
+            {"CANN_TARGET": "950"}, experimental_ops={"950": [], "a2": ["obsolete"]})
+        self.write_wheel_fixture(directory)
+        artifact = self.build_wheel(module, metadata, directory)
+        with ZipFile(artifact) as archive:
+            names = archive.namelist()
+            self.assertIn("ops_gnn/experimental/common/nested/__init__.py", names)
+            self.assertFalse(any("unbuilt_operator" in name for name in names))
+            package = directory / "installed"
+            archive.extractall(package)
+        # Import the actual package entry without loading a native extension.
+        spec = importlib.util.spec_from_file_location(
+            "fixture_experimental", package / "ops_gnn" / "experimental" / "__init__.py")
+        imported = importlib.util.module_from_spec(spec)
+        import sys
+        with patch.dict(sys.modules, {spec.name: imported}):
+            spec.loader.exec_module(imported)
+        self.assertEqual(imported.__all__, [])
+
+    def test_experimental_collection_ignores_absent_package(self):
+        import runpy
+
+        importing = self.experimental_import_error("ops_gnn.experimental")
+        with patch("builtins.__import__", side_effect=importing):
+            namespace = runpy.run_path(str(PROJECT_ROOT / "test" / "conftest.py"))
+        self.assertFalse(namespace["_EXPERIMENTAL_INSTALLED"])
+        self.assertTrue(namespace["pytest_ignore_collect"](
+            PROJECT_ROOT / "test" / "experimental", None))
+
+    def test_experimental_collection_does_not_hide_missing_dependencies(self):
+        import runpy
+
+        missing = "ops_gnn.experimental.broken_dependency"
+        importing = self.experimental_import_error(missing)
+        with patch("builtins.__import__", side_effect=importing):
+            with self.assertRaises(ModuleNotFoundError) as caught:
+                runpy.run_path(str(PROJECT_ROOT / "test" / "conftest.py"))
+        self.assertEqual(caught.exception.name, missing)
+
+    def test_pytest_collects_experimental_only_when_installed(self):
+        import sys
+
+        fixture = self.temporary / "collection"
+        tests = fixture / "test"
+        tests.mkdir(parents=True)
+        shutil.copy2(PROJECT_ROOT / "test" / "conftest.py", tests / "conftest.py")
+        probes = (
+            ("regular/arch22", "test_regular_probe"),
+            ("experimental/probe/arch22", "test_experimental_probe"),
+            ("experimental/probe/arch35", "test_foreign_probe"),
+        )
+        for relative, name in probes:
+            directory = tests / relative
+            directory.mkdir(parents=True)
+            for parent in (directory, *directory.parents):
+                if parent == fixture:
+                    break
+                (parent / "__init__.py").touch()
+            (directory / f"{name}.py").write_text(f"def {name}():\n    pass\n")
+        package = fixture / "ops_gnn"
+        package.mkdir()
+        (package / "__init__.py").write_text(
+            "from types import SimpleNamespace\n"
+            "_pybind = SimpleNamespace(npu_arch='dav-2201')\n")
+        experimental = package / "experimental"
+        environment = dict(os.environ, PYTHONPATH=str(fixture), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+        collector = (
+            "import sys; "
+            # Keep an installed editable finder from filling in the absent fixture package.
+            "sys.meta_path[:] = [f for f in sys.meta_path "
+            "if not getattr(f, '__module__', '').startswith('__editable__')]; "
+            "import pytest; sys.exit(pytest.main(sys.argv[1:]))"
+        )
+        for installed in (True, False):
+            if installed:
+                experimental.mkdir()
+                (experimental / "__init__.py").write_text("__all__ = []\n")
+            else:
+                (experimental / "__init__.py").unlink()
+                # Remove any import bytecode before removing the fixture package.
+                shutil.rmtree(experimental)
+            with self.subTest(installed=installed):
+                result = subprocess.run(
+                    [sys.executable, "-c", collector, "--collect-only", "-q", str(tests)],
+                    cwd=fixture, env=environment, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("test_regular_probe", result.stdout)
+                self.assertEqual("test_experimental_probe" in result.stdout, installed)
+                self.assertNotIn("test_foreign_probe", result.stdout)
 
 
 def _matching_paren(text, open_paren):

@@ -596,6 +596,149 @@ scan chunk, a hub row, the `coalesced` validation and argument guards. The
 benchmark reports the native path on coalesced inputs and the default merge path
 separately, each as the median of three rounds.
 
+## Adding Experimental Operators
+
+Regular operators continue to follow the existing operator development example.
+This section describes adding an operator to `ops_gnn.experimental`.
+
+### 1. Create sources, tests, and design documents
+
+For `new_op`, create only the implemented architectures: `arch22` for A2/A3 and
+`arch35` for 950. Do not create empty kernel directories for unsupported targets.
+
+```text
+experimental/
+├── __init__.py
+└── new_op/
+    ├── __init__.py
+    ├── new_op.py
+    ├── op_host/new_op.h, new_op.cpp
+    ├── op_kernel/arch22/...
+    ├── op_kernel/arch35/...
+    └── docs/
+        ├── zh/new_op算子设计文档.md
+        └── en/new_op算子设计文档_en.md
+test/experimental/new_op/
+├── __init__.py
+└── arch22/ or arch35/
+    ├── __init__.py
+    ├── golden.py
+    ├── test_new_op.py
+    └── benchmark_new_op.py
+```
+
+Host/kernel organization follows regular operators. Add `__init__.py` at each
+test package level and import the reference with `from .golden import ...`.
+Optional shared tools belong in `experimental/common/`. Python tools with package
+initializers are installed as `ops_gnn.experimental.common`; C++ headers use the
+experimental include path. `common` is excluded from operator source discovery.
+
+### 2. Register the native interface
+
+CMake discovers architecture-specific kernel sources and their corresponding
+Host sources, generating both the manifest and `OPSGNN_EXPERIMENTAL_HAS_NEW_OP`.
+Do not maintain a separate support list or add a dedicated build target per operator.
+Guard both the include and registration in `csrc/pybind.cpp`:
+
+```cpp
+#if defined(OPSGNN_WITH_EXPERIMENTAL) && defined(OPSGNN_EXPERIMENTAL_HAS_NEW_OP)
+#include "experimental/new_op/op_host/new_op.h"
+#endif
+```
+
+Inside the existing `PYBIND11_MODULE`, replace the empty experimental submodule
+creation with:
+
+```cpp
+#ifdef OPSGNN_WITH_EXPERIMENTAL
+    py::module_ exp = m.def_submodule("experimental");
+#ifdef OPSGNN_EXPERIMENTAL_HAS_NEW_OP
+    exp.def("new_op", &opsgnn::NewOp);  // Add py::arg entries for the actual signature.
+#endif
+#endif
+```
+
+Subsequent operators reuse this `exp` submodule with their own per-operator guards.
+
+### 3. Add the Python wrapper and exports
+
+`experimental/new_op/new_op.py` imports `_pybind` from `ops_gnn` and resolves
+`_pybind.experimental.new_op` at call time. If the current variant lacks the native
+function, raise an error describing supported devices and how to rebuild.
+Do not require the native function to exist when importing the wrapper module.
+
+Export the function from `experimental/new_op/__init__.py`:
+
+```python
+from .new_op import new_op
+
+__all__ = ["new_op"]
+```
+
+After the empty `__all__` in `experimental/__init__.py`, add:
+
+```python
+try:
+    from .new_op import new_op
+except ModuleNotFoundError as exc:
+    if exc.name != __name__ + ".new_op":
+        raise
+else:
+    __all__.append("new_op")
+```
+
+A regular installation packages the union of wrappers compiled into the selected
+variants, so an operator subpackage may be absent. This guard handles only that
+absence; missing dependencies inside an installed subpackage must still fail.
+Commit wrappers and initializers as source. `setup.py` maps their installed paths
+automatically. Do not maintain a second source copy, modify
+`python/ops_gnn/__init__.py`, or add experimental interfaces to the regular `__all__`.
+
+### 4. Build and call the operator
+
+Load the corresponding CANN/PyTorch environment and use any README build method.
+Experimental support is enabled by default. Rebuild and reinstall after switching:
+
+```bash
+# Method 1
+OPSGNN_BUILD_EXPERIMENTAL=OFF python3 -m pip install --no-build-isolation --no-deps -e .
+# Method 2, from the repository root
+(cd scripts && ./build.sh python --no-experimental)
+# Method 3
+cmake -S . -B build_cmake -DOPSGNN_BUILD_EXPERIMENTAL=OFF
+cmake --build build_cmake
+```
+
+To re-enable support, use `ON` for method 1, omit `--no-experimental` for method 2,
+and explicitly pass `-DOPSGNN_BUILD_EXPERIMENTAL=ON` for method 3 to replace the OFF cache.
+
+```python
+import ops_gnn.experimental as exp
+exp.new_op(...)
+```
+
+### 5. Update documentation
+
+When adding an operator, describe it and link its API documentation from the
+experimental sections of both READMEs. Create an “experimental 算子” section in
+`docs/zh/api_reference.md` and an “Experimental Operators” section in
+`docs/en/api_reference.md`, then add the corresponding API entries beneath them.
+If those sections already exist, append the entries to them. Keep bilingual design documents under the
+operator's own `docs/zh|en/` directories, outside the regular design-document tree.
+Do not create a separate README.
+
+### 6. Validation
+
+Developers run their own Python API tests for the supported architecture, for example
+`python3 -m pytest test/experimental/new_op/`.
+OFF builds exclude the experimental subtree through the root `test/conftest.py`;
+internal loading errors in an installed package are not skipped.
+
+Verify that default builds compile both regular and experimental operators and collect
+all tests for both groups on the current architecture. With
+`OPSGNN_BUILD_EXPERIMENTAL=OFF` or `--no-experimental`, exclude experimental compilation,
+Python package installation, and test collection while preserving regular builds and tests.
+
 ## More Resources
 
 - **[Back to README](../../README_en.md)**
@@ -639,3 +782,24 @@ NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch35 -q
 Performance monitoring belongs to the future pipeline; no performance script is included in the product test directory. The complete task-book performance matrix and existing per-case records remain in the separate acceptance evidence.
 
 Full task fixtures, GPU baselines, 400-case functional/performance tools, profiler and optional upstream compatibility tests are retained in the PR validation attachment. Its fixed2 group overlaps mask200/walk200: there are 400 unique performance cases, not402. Functional400 uses a different generated matrix; public multi-neighbor walks are not claimed as cross-backend EXACT. Preserve the original task timing/memory criteria, complete case sets, failures/skips and source/binary identities when reproducing that evidence.
+
+## Experimental Operators
+
+Experimental operators expose their interfaces through `ops_gnn.experimental`.
+
+The framework is enabled by default. Disable it with
+`scripts/build.sh python --no-experimental`, `OPSGNN_BUILD_EXPERIMENTAL=OFF` for pip,
+or `-DOPSGNN_BUILD_EXPERIMENTAL=OFF` for CMake. Rebuild and reinstall after switching.
+OFF builds raise standard `ModuleNotFoundError` when importing the package and
+exclude `test/experimental/` from pytest collection.
+
+See [Adding Experimental Operators](#adding-experimental-operators) for source
+layout, native registration, Python exports, and documentation.
+
+### Operator API documentation
+
+For each new experimental operator, add its API entry to the experimental sections
+of `docs/zh/api_reference.md` and `docs/en/api_reference.md`. Create those sections
+when adding the operator if they do not exist yet. Document its signature,
+parameters and constraints, return values, supported devices and architectures,
+and usage examples. Link to the corresponding API entries from both READMEs.

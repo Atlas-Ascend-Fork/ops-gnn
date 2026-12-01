@@ -16,6 +16,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(OPSGNN_VERSION 0.1.0)
 
+option(OPSGNN_BUILD_EXPERIMENTAL "Build experimental operators" ON)
+
 # Without a target selection, build all device variants in isolated directories.
 # The final wheel contains a single Python distribution and the three native pairs.
 set(_REQUESTED_NPU_ARCH "${NPU_ARCH}")
@@ -54,6 +56,7 @@ if(NOT OPSGNN_SINGLE_TARGET
                 -DOPSGNN_SINGLE_TARGET=ON
                 -DOPSGNN_BUILD_WHEEL=OFF
                 -DWITH_PYTHON=${WITH_PYTHON}
+                -DOPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}
                 -DNPU_ARCH=${DEVICE_ARCH}
                 -DCANN_TARGET=${DEVICE_TARGET}
             COMMAND ${CMAKE_COMMAND} --build
@@ -66,6 +69,7 @@ if(NOT OPSGNN_SINGLE_TARGET
         add_custom_target(wheel ALL
             COMMAND ${CMAKE_COMMAND} -E env
                 "NPU_ARCH=${_REQUESTED_NPU_ARCH}" "TARGET_NPU_ARCH=" "CANN_TARGET="
+                "OPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}"
                 "OPSGNN_PREBUILT_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "OPSGNN_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
                 "${Python3_EXECUTABLE}" -m pip wheel . --no-deps --no-build-isolation
@@ -401,6 +405,42 @@ function(collect_npu_arch_sources ARCH_NAME OUT_KERNEL_FILES OUT_KERNEL_HEADERS 
         )
         list(APPEND ARCH_HOST_FILES ${OPERATOR_HOST_FILES})
     endforeach()
+
+    # experimental
+    if(OPSGNN_BUILD_EXPERIMENTAL)
+        file(GLOB_RECURSE EXP_KERNEL_FILES
+            CONFIGURE_DEPENDS
+            experimental/*/op_kernel/${ARCH_NAME}/*.asc
+            experimental/*/op_kernel/${ARCH_NAME}/*.cpp
+        )
+        file(GLOB_RECURSE EXP_KERNEL_HEADERS
+            CONFIGURE_DEPENDS
+            experimental/*/op_kernel/${ARCH_NAME}/*.h
+        )
+        file(GLOB EXP_KERNEL_DIRS
+            CONFIGURE_DEPENDS
+            LIST_DIRECTORIES true
+            experimental/*/op_kernel/${ARCH_NAME}
+        )
+        foreach(KERNEL_DIR IN LISTS EXP_KERNEL_DIRS)
+            get_filename_component(OP_KERNEL_DIR "${KERNEL_DIR}" DIRECTORY)
+            get_filename_component(OPERATOR_DIR "${OP_KERNEL_DIR}" DIRECTORY)
+            get_filename_component(EXP_OP_NAME "${OPERATOR_DIR}" NAME)
+            if(EXP_OP_NAME STREQUAL "common")
+                continue()
+            endif()
+            file(GLOB OPERATOR_HOST_FILES
+                CONFIGURE_DEPENDS
+                "${OPERATOR_DIR}/op_host/*.cpp"
+            )
+            list(APPEND ARCH_HOST_FILES ${OPERATOR_HOST_FILES})
+        endforeach()
+        list(FILTER EXP_KERNEL_FILES EXCLUDE REGEX "/experimental/common/")
+        list(FILTER EXP_KERNEL_HEADERS EXCLUDE REGEX "/experimental/common/")
+        list(APPEND ARCH_KERNEL_FILES ${EXP_KERNEL_FILES})
+        list(APPEND ARCH_KERNEL_HEADERS ${EXP_KERNEL_HEADERS})
+    endif()
+
     list(REMOVE_DUPLICATES ARCH_HOST_FILES)
 
     set(${OUT_KERNEL_FILES} ${ARCH_KERNEL_FILES} PARENT_SCOPE)
@@ -429,6 +469,30 @@ set(OPERATOR_SOURCES
     csrc/pybind.cpp
     ${NPU_CPP_INTERFACE_FILES}
 )
+
+###############################################################################
+# Experimental Operator Manifest
+###############################################################################
+
+set(OPSGNN_EXPERIMENTAL_MANIFEST
+    "${CMAKE_CURRENT_SOURCE_DIR}/output/experimental_manifest_${CANN_TARGET}.txt")
+file(WRITE "${OPSGNN_EXPERIMENTAL_MANIFEST}"
+    "OPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}\n"
+    "NPU_ARCH=${NPU_ARCH}\n"
+    "CANN_TARGET=${CANN_TARGET}\n")
+
+set(OPSGNN_EXPERIMENTAL_OPS "")
+if(OPSGNN_BUILD_EXPERIMENTAL)
+    foreach(SRC_FILE IN LISTS NPU_ASC_FILES NPU_CPP_INTERFACE_FILES)
+        if(SRC_FILE MATCHES "/experimental/([^/]+)/")
+            set(EXP_OP_NAME "${CMAKE_MATCH_1}")
+            if(NOT EXP_OP_NAME IN_LIST OPSGNN_EXPERIMENTAL_OPS)
+                list(APPEND OPSGNN_EXPERIMENTAL_OPS "${EXP_OP_NAME}")
+                file(APPEND "${OPSGNN_EXPERIMENTAL_MANIFEST}" "OP=${EXP_OP_NAME}\n")
+            endif()
+        endif()
+    endforeach()
+endif()
 
 ###############################################################################
 # NPU Kernel Compilation
@@ -469,6 +533,7 @@ if(NPU_ASC_FILES)
         list(APPEND ASC_INCLUDE_FLAGS
             "-I${CMAKE_CURRENT_SOURCE_DIR}/csrc"
             "-I${CMAKE_CURRENT_SOURCE_DIR}/csrc/npu"
+            "-I${CMAKE_CURRENT_SOURCE_DIR}/experimental"
         )
 
         add_custom_command(
@@ -522,6 +587,18 @@ endif()
 add_library(_pybind SHARED ${OPERATOR_SOURCES})
 if(NPU_ARCH STREQUAL "dav-2201")
     target_compile_definitions(_pybind PRIVATE OPSGNN_DAV_2201)
+endif()
+
+if(OPSGNN_BUILD_EXPERIMENTAL)
+    target_compile_definitions(_pybind PRIVATE OPSGNN_WITH_EXPERIMENTAL)
+    foreach(EXP_OP_NAME IN LISTS OPSGNN_EXPERIMENTAL_OPS)
+        string(TOUPPER "${EXP_OP_NAME}" _EXP_OP_MACRO)
+        target_compile_definitions(_pybind PRIVATE "OPSGNN_EXPERIMENTAL_HAS_${_EXP_OP_MACRO}")
+    endforeach()
+    target_include_directories(_pybind PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/experimental)
+    unset(_EXP_OP_MACRO)
 endif()
 
 target_compile_definitions(_pybind PRIVATE 
@@ -598,6 +675,7 @@ if(WITH_PYTHON AND OPSGNN_BUILD_WHEEL)
     add_custom_target(wheel ALL
         COMMAND ${CMAKE_COMMAND} -E env
             "NPU_ARCH=${NPU_ARCH}" "CANN_TARGET=${CANN_TARGET}"
+            "OPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}"
             "OPSGNN_PREBUILT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             "${OPSGNN_PYTHON_EXECUTABLE}" -m pip wheel . --no-deps --no-build-isolation
             -w "${CMAKE_CURRENT_SOURCE_DIR}/output/whl"

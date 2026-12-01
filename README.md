@@ -223,6 +223,16 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `spspmm` | 稀疏×稀疏矩阵乘（对齐 `torch_sparse.spspmm`），输出行主序合并 COO | NPU（950 / A2 / A3） | [spspmm — 稀疏×稀疏矩阵乘](docs/zh/api_reference.md#spspmm--稀疏稀疏矩阵乘) |
 | `spadd` | 稀疏矩阵加法（对齐 `torch_sparse.spadd`），`alpha` 加权、输出行主序合并 COO | NPU（950 / A2 / A3） | [spadd — 稀疏矩阵加法](docs/zh/api_reference.md#spadd--稀疏矩阵加法) |
 
+## experimental 算子
+
+experimental 算子使用 `experimental/<op>/` 独立目录，与正式算子共用构建设施。
+默认启用，`scripts/build.sh python --no-experimental` 或 pip 构建时设置
+`OPSGNN_BUILD_EXPERIMENTAL=OFF` 可关闭；CMake 使用 `-DOPSGNN_BUILD_EXPERIMENTAL=OFF`。
+切换后重新构建安装，OFF 时不安装 `ops_gnn.experimental`。
+
+新增方式见
+[开发指导：新增 experimental 算子](docs/zh/development_guide.md#七新增-experimental-算子)。
+
 ## 开发指南
 
 ### 添加新的 NPU 算子

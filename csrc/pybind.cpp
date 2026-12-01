@@ -577,6 +577,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     BindScatterLogSumExp(m);
     BindScatterStd(m);
     BindEdgeSoftmax(m);
+#ifdef OPSGNN_WITH_EXPERIMENTAL
+    m.def_submodule("experimental");
+#endif
 #ifdef OPSGNN_DAV_2201
     BindCsrTranspose(m);
     BindArch22(m);

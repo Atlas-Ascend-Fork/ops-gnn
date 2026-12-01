@@ -31,6 +31,7 @@ BUILD_TYPE="Release"
 # 命令行 --npu-arch 优先；未指定时构建全部目标。
 NPU_ARCH="${NPU_ARCH:-${TARGET_NPU_ARCH:-}}"
 CANN_TARGET="${CANN_TARGET:-}"
+OPSGNN_BUILD_EXPERIMENTAL="ON"
 INSTALL_PREFIX="${PROJECT_ROOT}/output"
 
 ###############################################################################
@@ -53,6 +54,7 @@ ${BLUE}ops-gnn 构建脚本${NC}
     --npu-arch ARCH      NPU 架构 (dav-3510/dav-2201；dav-2201 覆盖 A2/A3)
                          [默认: arch22 和 arch35 都编译]
     --cann-target TARGET 只编译目标设备 (950/a2/a3)
+    --no-experimental    不编译 experimental 算子（默认编译）
     -c, --clean          清理构建缓存 (删除 build 和 output 目录)
     -h, --help           显示帮助信息
 
@@ -126,6 +128,10 @@ while [[ $# -gt 0 ]]; do
             CANN_TARGET="$2"
             shift 2
             ;;
+        --no-experimental)
+            OPSGNN_BUILD_EXPERIMENTAL="OFF"
+            shift
+            ;;
         -c|--clean)
             CLEAN_BUILD="ON"
             shift
@@ -175,6 +181,7 @@ else
     export CANN_TARGET
 fi
 if [ -n "$NPU_ARCH" ]; then export NPU_ARCH; fi
+export OPSGNN_BUILD_EXPERIMENTAL
 
 # 本机设备信息仅用于显示与测试，不决定默认编译范围。
 detect_local_device() {
@@ -370,6 +377,7 @@ build_cpp() {
         -DNPU_ARCH="$NPU_ARCH" \
         -DCANN_TARGET="$CANN_TARGET" \
         -DOPSGNN_BUILD_WHEEL=OFF \
+        -DOPSGNN_BUILD_EXPERIMENTAL="$OPSGNN_BUILD_EXPERIMENTAL" \
         "$PROJECT_ROOT"
 
     # 编译

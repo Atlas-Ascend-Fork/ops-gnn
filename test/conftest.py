@@ -21,6 +21,16 @@ import pytest
 
 NPU_SEED = 42
 
+_EXPERIMENTAL_DIR = Path(__file__).resolve().parent / "experimental"
+
+_EXPERIMENTAL_INSTALLED = True
+try:
+    import ops_gnn.experimental as _experimental_package  # noqa: F401
+except ModuleNotFoundError as _experimental_import_error:
+    if _experimental_import_error.name != 'ops_gnn.experimental':
+        raise
+    _EXPERIMENTAL_INSTALLED = False
+
 
 def _built_npu_arch() -> str:
     arch = os.getenv("NPU_ARCH") or os.getenv("TARGET_NPU_ARCH") or ""
@@ -47,7 +57,14 @@ SPMM_BATCH_CASES = [(1, 1), (2, 17), (3, 33)]
 
 
 def pytest_ignore_collect(collection_path, config):
-    """Ignore architecture subdirectories that do not match the built extension."""
+    """Ignore experimental tests when not built, and other-arch subdirectories."""
+    if not _EXPERIMENTAL_INSTALLED:
+        try:
+            collection_path.relative_to(_EXPERIMENTAL_DIR)
+        except ValueError:
+            pass
+        else:
+            return True
     return _IGNORED_ARCH in collection_path.parts
 
 

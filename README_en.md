@@ -224,6 +224,16 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `spspmm` | Sparse x sparse matmul aligned with `torch_sparse.spspmm`, row-major coalesced COO output | NPU (950 / A2 / A3) | [spspmm — Sparse x Sparse Matmul](docs/en/api_reference.md#spspmm--sparse-x-sparse-matmul) |
 | `spadd` | Sparse matrix addition aligned with `torch_sparse.spadd`, `alpha`-weighted, row-major coalesced COO output | NPU (950 / A2 / A3) | [spadd — Sparse Matrix Addition](docs/en/api_reference.md#spadd--sparse-matrix-addition) |
 
+## Experimental Operators
+
+Experimental operators live in `experimental/<op>/` and share the regular build
+infrastructure. They are enabled by default. Disable them with
+`scripts/build.sh python --no-experimental`, `OPSGNN_BUILD_EXPERIMENTAL=OFF` for pip,
+or `-DOPSGNN_BUILD_EXPERIMENTAL=OFF` for CMake. Rebuild and reinstall after switching;
+OFF builds do not install `ops_gnn.experimental`.
+
+See [Adding Experimental Operators](docs/en/development_guide.md#adding-experimental-operators).
+
 ## Development Guide
 
 ### Adding a New NPU Operator

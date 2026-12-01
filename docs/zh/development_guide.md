@@ -566,7 +566,143 @@ python test/spadd/arch22/benchmark_spadd.py --iter 20
 于右操作数、跨过 scan 分块的行数、hub 行、`coalesced` 校验和非法输入防护。benchmark
 分别测量已合并输入的原生内核路径与默认合入路径，每项为三轮中位数。
 
-## 七、更多资源
+## 七、新增 experimental 算子
+
+正式算子沿用第六章的接入方式。本章说明如何新增到 `ops_gnn.experimental`。
+
+### 1. 创建源码、测试与设计文档
+
+以 `new_op` 为例，按实际支持范围创建 `arch22`（A2/A3）或 `arch35`（950）：
+
+```text
+experimental/
+├── __init__.py
+└── new_op/
+    ├── __init__.py
+    ├── new_op.py
+    ├── op_host/new_op.h、new_op.cpp
+    ├── op_kernel/arch22/...
+    ├── op_kernel/arch35/...
+    └── docs/
+        ├── zh/new_op算子设计文档.md
+        └── en/new_op算子设计文档_en.md
+test/experimental/new_op/
+├── __init__.py
+└── arch22/或arch35/
+    ├── __init__.py
+    ├── golden.py
+    ├── test_new_op.py
+    └── benchmark_new_op.py
+```
+
+Host/kernel 内部组织沿用正式算子；没有实现的架构不要创建空的 kernel 目录。
+测试各级目录放置 `__init__.py`，参考实现用 `from .golden import ...` 相对导入。
+可选共享工具放 `experimental/common/`：Python 工具需有 `__init__.py`，安装到
+`ops_gnn.experimental.common`；C++ 头文件通过 experimental include 路径复用，
+`common` 不参与算子源码扫描。
+
+### 2. 注册 native 接口
+
+CMake 会按当前架构收集 `experimental/<op>/op_kernel/<arch>/` 及对应 Host，
+生成清单和 `OPSGNN_EXPERIMENTAL_HAS_NEW_OP`。不要手工维护另一份支持列表，
+也不需要为每个算子新增 CMake 编译目标。
+
+在 `csrc/pybind.cpp` 中同时保护头文件包含与注册：
+
+```cpp
+#if defined(OPSGNN_WITH_EXPERIMENTAL) && defined(OPSGNN_EXPERIMENTAL_HAS_NEW_OP)
+#include "experimental/new_op/op_host/new_op.h"
+#endif
+```
+
+在已有 `PYBIND11_MODULE` 的 experimental 块中，把空子模块创建语句改为：
+
+```cpp
+#ifdef OPSGNN_WITH_EXPERIMENTAL
+    py::module_ exp = m.def_submodule("experimental");
+#ifdef OPSGNN_EXPERIMENTAL_HAS_NEW_OP
+    exp.def("new_op", &opsgnn::NewOp);  // 按实际接口补充 py::arg 等参数
+#endif
+#endif
+```
+
+后续算子复用同一个 `exp` 子模块，各自使用对应的逐算子宏。
+
+### 3. 添加 Python 封装与导出
+
+`experimental/new_op/new_op.py` 从 `ops_gnn` 导入 `_pybind`，在调用时查询
+`_pybind.experimental.new_op`；当前 variant 没有该 native 接口时，抛出说明
+支持架构和重新构建方式的错误。不要在模块导入时就要求该 native 函数存在。
+
+`experimental/new_op/__init__.py` 通过相对导入导出函数：
+
+```python
+from .new_op import new_op
+
+__all__ = ["new_op"]
+```
+
+在 `experimental/__init__.py` 的空 `__all__` 后添加：
+
+```python
+try:
+    from .new_op import new_op
+except ModuleNotFoundError as exc:
+    if exc.name != __name__ + ".new_op":
+        raise
+else:
+    __all__.append("new_op")
+```
+
+普通安装只打包本次各 variant 实际编入算子的封装并集，因此某个子包可能未安装。
+上面的保护只处理该子包缺席；子包内部缺失依赖仍须报错。
+封装和各级入口均提交仓库。`setup.py` 自动映射安装目录，无需维护第二份源码，
+也不要修改 `python/ops_gnn/__init__.py` 或将 experimental 接口加入正式 `__all__`。
+
+### 4. 构建与调用
+
+加载对应 CANN/PyTorch 环境后，使用 README 中任一种构建方法。默认启用
+experimental；切换开关后需重新构建安装：
+
+```bash
+# 方法一
+OPSGNN_BUILD_EXPERIMENTAL=OFF python3 -m pip install --no-build-isolation --no-deps -e .
+# 方法二（仓库根目录执行）
+(cd scripts && ./build.sh python --no-experimental)
+# 方法三
+cmake -S . -B build_cmake -DOPSGNN_BUILD_EXPERIMENTAL=OFF
+cmake --build build_cmake
+```
+
+恢复启用时，方法一将环境变量改为 `ON`，方法二省略 `--no-experimental`，
+方法三显式传 `-DOPSGNN_BUILD_EXPERIMENTAL=ON`，避免复用 OFF 缓存。
+新增算子通过以下命名空间调用：
+
+```python
+import ops_gnn.experimental as exp
+exp.new_op(...)
+```
+
+### 5. 更新文档
+
+新增算子时，在中英文 README 的 experimental 章节补充算子说明和 API 文档链接，
+并在 `docs/zh/api_reference.md` 中新增“experimental 算子”小节、
+在 `docs/en/api_reference.md` 中新增“Experimental Operators”小节，
+再在各小节下添加对应的 API 条目；已有小节时直接追加条目。
+中英文设计文档保留在算子自身的 `docs/zh|en/`，不放入正式算子设计文档目录，
+也不新增独立 README。
+
+### 6. 验证说明
+
+开发者自行运行对应架构的 Python API 用例，例如
+`python3 -m pytest test/experimental/new_op/`。
+OFF 时根 `test/conftest.py` 排除 experimental 子树，已安装包的内部加载错误不会被跳过。
+
+验证时确认：默认构建编译正式与 experimental 算子，测试按当前架构收集两部分的全部用例；
+设置 `OPSGNN_BUILD_EXPERIMENTAL=OFF` 或使用 `--no-experimental` 时，排除 experimental
+算子的编译、Python 包安装和测试收集，正式算子的构建与测试不受影响。
+
+## 八、更多资源
 
 - **[返回 README](../../README.md)**
 - **[AscendC 编程指南](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/910beta1/developerguide/ascendcdev/ascendcdev_0001.html)**
@@ -611,3 +747,23 @@ NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch35 -q
 任务全量 fixtures、GPU 基线、400 项功能/性能工具、profiler 和可选上游兼容测试保存在 PR 验证附件。fixed2 是 mask200/walk200 的子集，性能唯一用例为 400 项而非 402 项；功能400使用另一套生成矩阵，不能把公共多邻居游走称为跨后端逐元素 EXACT。复现附件时保留原任务计时/内存口径、完整分母、失败/跳过及源码/二进制身份。
 
 [返回 API 参考](api_reference.md)
+
+## experimental 算子
+
+experimental 算子通过 `ops_gnn.experimental` 命名空间提供接口。
+
+默认启用；`scripts/build.sh python --no-experimental`、pip 构建环境变量
+`OPSGNN_BUILD_EXPERIMENTAL=OFF` 或 CMake 的 `-DOPSGNN_BUILD_EXPERIMENTAL=OFF`
+可关闭。关闭后需重新构建安装，导入该包报标准 `ModuleNotFoundError`，
+`test/experimental/` 不参与 pytest 收集。
+
+新增算子的目录、注册、导出与文档方式见
+[新增 experimental 算子](#七新增-experimental-算子)。
+
+### 算子 API 文档说明
+
+新增 experimental 算子时，在 `docs/zh/api_reference.md` 和
+`docs/en/api_reference.md` 的 experimental 独立章节中添加对应条目；
+如果尚无该章节，接入算子时再创建。每条说明接口签名、参数含义与约束、返回值、
+支持设备与架构，以及调用示例。
+中英文 README 中的 API 文档链接指向这两份 API 文档中的对应算子条目。
