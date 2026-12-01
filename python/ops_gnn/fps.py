@@ -165,12 +165,12 @@ def _sample_metadata(src: Tensor, ptr_tensor: Tensor, ratio_tensor: Tensor,
 def _fps_eager(src: Tensor, request: _EagerRequest) -> Tensor:
     if src.dim() < 1:
         raise ValueError("fps: src must have at least one dimension")
-    if src.numel() == 0:
-        return torch.empty(0, dtype=torch.long, device=src.device)
     if src.dtype not in (torch.float16, torch.float32):
         raise TypeError("fps: src dtype must be float16 or float32")
     if src.device.type != "npu":
         raise ValueError("fps: src must be an NPU tensor")
+    if src.numel() == 0:
+        return torch.empty(0, dtype=torch.long, device=src.device)
     if src.size(0) > 2147483647:
         raise ValueError("fps: src has too many points")
 
@@ -265,10 +265,10 @@ def fps(
     if torch.jit.is_scripting():
         if src.dim() < 1:
             raise ValueError("fps: src must have at least one dimension")
-        if src.numel() == 0:
-            return torch.empty(0, dtype=torch.long, device=src.device)
         if src.dtype != torch.float16 and src.dtype != torch.float32:
             raise TypeError("fps: src dtype must be float16 or float32")
+        if src.numel() == 0:
+            return torch.empty(0, dtype=torch.long, device=src.device)
         if src.size(0) > 2147483647:
             raise ValueError("fps: src has too many points")
         src = src.reshape(src.size(0), -1).contiguous()

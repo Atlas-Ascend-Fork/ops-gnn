@@ -456,6 +456,19 @@ def test_tiny_positive_scalar_keeps_taskbook_minimum_one():
     assert single_sample_count(1, 1e-50, src.dtype) == 1
 
 
+@pytest.mark.skipif(not NPU_READY, reason="requires an available Ascend NPU")
+@pytest.mark.usefixtures("_select_npu_device")
+def test_empty_input_runs_dtype_and_device_checks_first():
+    with pytest.raises(TypeError):
+        ops_gnn.fps(torch.empty((0, 3), dtype=torch.int32).npu())
+    with pytest.raises(ValueError):
+        ops_gnn.fps(torch.empty((0, 3), dtype=torch.float32))
+    out = ops_gnn.fps(torch.empty((0, 3), dtype=torch.float32).npu())
+    assert out.shape == (0,)
+    assert out.dtype == torch.int64
+    assert out.device.type == "npu"
+
+
 def test_public_torchscript_branch_runs_cpu_count_stub(cpu_count_stub):
     scalar_call = torch.jit.script(_script_scalar_tensor_ptr)
     tensor_ptr_call = torch.jit.script(_script_tensor_list_ptr)

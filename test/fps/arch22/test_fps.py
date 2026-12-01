@@ -86,6 +86,9 @@ test_float64_scalar_boundary_is_quantized_to_source_float32 = (
     _shared.test_float64_scalar_boundary_is_quantized_to_source_float32
 )
 test_empty_segment_has_zero_count = _shared.test_empty_segment_has_zero_count
+test_empty_input_runs_dtype_and_device_checks_first = (
+    _shared.test_empty_input_runs_dtype_and_device_checks_first
+)
 test_tiny_positive_scalar_keeps_taskbook_minimum_one = (
     _shared.test_tiny_positive_scalar_keeps_taskbook_minimum_one
 )
