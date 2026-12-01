@@ -232,7 +232,7 @@ __aicore__ inline void FinalizeF16Group(
             Muls(wide, wide, scale, static_cast<int32_t>(length));
             PipeBarrier<PIPE_V>();
         }
-        Cast(narrow, wide, RoundMode::CAST_NONE, static_cast<int32_t>(length));
+        Cast(narrow, wide, RoundMode::CAST_RINT, static_cast<int32_t>(length));
         SetFlag<HardEvent::V_MTE3>(events.compute[slot]);
         WaitFlag<HardEvent::V_MTE3>(events.compute[slot]);
         DataCopy(outGm[outputBase + inner], narrow, length);

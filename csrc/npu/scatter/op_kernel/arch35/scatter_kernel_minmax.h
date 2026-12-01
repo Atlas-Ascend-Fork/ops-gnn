@@ -355,7 +355,7 @@ __aicore__ inline void FinalizeMinMaxTile(
            SELMODE::VSEL_TENSOR_TENSOR_MODE, static_cast<int32_t>(length));
     if constexpr (IsSameType<T, half>::value) {
         PipeBarrier<PIPE_V>();
-        Cast(narrow, valueLocal, RoundMode::CAST_NONE,
+        Cast(narrow, valueLocal, RoundMode::CAST_RINT,
              static_cast<int32_t>(length));
     }
     SetFlag<HardEvent::V_MTE3>(events.compute[slot]);
