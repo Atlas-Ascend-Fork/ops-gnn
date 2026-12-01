@@ -77,6 +77,8 @@ def csr_row_wise_sampling_uniform(
         raise TypeError("csr_row_wise_sampling_uniform: replace must be a bool")
     if data is not None:
         _check_id("data", data)
+        if data.device != indptr.device:
+            raise ValueError("csr_row_wise_sampling_uniform: data must be on the same NPU as indptr")
         if data.dtype != indptr.dtype or data.numel() != indices.numel():
             raise ValueError(
                 "csr_row_wise_sampling_uniform: data must match indptr dtype and indices length")

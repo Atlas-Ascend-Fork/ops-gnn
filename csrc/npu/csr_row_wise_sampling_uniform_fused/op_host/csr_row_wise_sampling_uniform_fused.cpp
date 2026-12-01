@@ -125,6 +125,8 @@ bool CheckOptionalData(const c10::optional<torch::Tensor>& data, const torch::Te
         return false;
     }
     CheckNpuTensor(data.value(), "data");
+    TORCH_CHECK(data.value().device() == indptr.device(),
+                "csr_row_wise_sampling_uniform_fused: data must be on the same NPU as indptr");
     TORCH_CHECK(data.value().scalar_type() == indptr.scalar_type(),
                 "csr_row_wise_sampling_uniform_fused: data dtype must match indptr");
     TORCH_CHECK(data.value().numel() == indices.numel(),
