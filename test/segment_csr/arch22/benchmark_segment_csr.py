@@ -157,7 +157,7 @@ def main():
     args = parse_args()
     device = setup_device(args.device)
     if device.type != "npu" or not torch.npu.get_device_name().startswith("Ascend910B"):
-        parser.error("arch22 benchmark requires an Ascend A2 NPU")
+        raise SystemExit("arch22 benchmark requires an Ascend A2 NPU")
     torch.manual_seed(args.seed)
     torch.npu.manual_seed_all(args.seed)
     torch.set_num_threads(int(os.getenv("OMP_NUM_THREADS", "4")))
