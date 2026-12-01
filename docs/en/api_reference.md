@@ -2381,7 +2381,8 @@ and `edge_attr` is reduced per duplicate group.
   deduplicated, sorted edge list and `edge_attr` is the `[U, ...]` reduced
   feature tensor (or `None`). `U` is the number of unique edges.
 - Forward only; inputs are never modified. Executes asynchronously on the
-  current NPU stream; synchronise before reading results. arch22 (A2/A3) only.
+  current NPU stream; synchronise before reading results. Available on A2/A3
+  (arch22) and Ascend 950 (arch35).
 
 ```python
 import torch
@@ -2397,13 +2398,24 @@ Implementation: the integer key `key = row*num_nodes + col` is built on the NPU
 and sorted with the platform sort primitive (`torch.sort`), producing sorted keys
 and a permutation. Adjacent-key comparison plus `nonzero` yields the start of
 every duplicate group (`indptr`) and the unique count `U`; `index_select` then
-picks the first representative edge of each group. A dedicated Ascend C kernel
-(`csrc/npu/coalesce/op_kernel/arch22/`) folds each contiguous segment of the
-sorted `edge_attr` into one output row (`sum`/`mean`/`min`/`max`; fp16 accumulates
-in fp32 before narrowing), distributing contiguous segment ranges across AIVs.
+picks the first representative edge of each group. The sort/dedup pipeline and
+validation are shared by both architectures; only the segment-reduction kernel
+differs:
+
+- A2/A3 (`csrc/npu/coalesce/op_kernel/arch22/`): an Ascend C vector reduction
+  folds each contiguous segment of the sorted `edge_attr` into one output row
+  (`sum`/`mean`/`min`/`max`; fp16 accumulates in fp32 before narrowing),
+  distributing contiguous segment ranges across AIVs.
+- Ascend 950 (`csrc/npu/coalesce/op_kernel/arch35/`): a SIMT kernel gives one
+  output element to one thread, which reduces its `indptr`-delimited segment in
+  order; fp32 accumulates in fp32, fp16 narrows once at the final store,
+  `min`/`max` propagate NaN and keep the first equal value, and int32 indexing
+  is used whenever every offset fits.
+
 A duplicate-free input degenerates to one row per segment.
 
-Tests live in `test/coalesce/arch22/`.
+Tests live in `test/coalesce/arch22/` and `test/coalesce/arch35/` (arch35 reuses
+the same case set).
 
 ### grid_cluster — Regular Grid Clustering
 

@@ -170,6 +170,7 @@ else:
     from .sort_edge_index import sort_edge_index
     from .spadd import spadd
     from .spspmm import spspmm
+    from .coalesce import coalesce
     from .random_walk import random_walk
     from .scatter import (
         native_available,
@@ -238,6 +239,7 @@ else:
         'sort_edge_index',
         'spadd',
         'spspmm',
+        'coalesce',
         'radius',
         'radius_graph',
         'knn',

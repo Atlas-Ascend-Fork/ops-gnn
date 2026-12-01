@@ -10,15 +10,9 @@
 #pragma once
 #include <cstdint>
 
-namespace opsgnn {
+#include "coalesce/op_kernel/common/coalesce_reduce.h"
 
-// Reduce codes mirror the Python interface (sum/mean/min/max).
-enum CoalesceReduce : uint32_t {
-    kCoalesceSum = 0,
-    kCoalesceMean = 1,
-    kCoalesceMin = 2,
-    kCoalesceMax = 3,
-};
+namespace opsgnn {
 
 enum CoalesceDtype : uint32_t {
     kCoalesceFloat32 = 0,

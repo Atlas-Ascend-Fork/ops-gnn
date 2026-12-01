@@ -2181,7 +2181,7 @@ ops_gnn.coalesce(
 - 返回 `(edge_index, edge_attr)`：`edge_index` 为 `[2, U]` 去重且有序的边表，
   `edge_attr` 为 `[U, ...]` 归约结果（无属性时为 `None`）；`U` 为唯一边数。
 - 仅实现前向；输入张量不会被改写。NPU 上异步执行于当前 stream，读取结果前先
-  `torch.npu.synchronize()`。仅 arch22（A2/A3）提供。
+  `torch.npu.synchronize()`。A2/A3（arch22）与 Ascend 950（arch35）均提供。
 
 ```python
 import torch
@@ -2195,12 +2195,20 @@ edge_index, edge_attr = ops_gnn.coalesce(edge_index, edge_attr)
 
 实现说明：排序键 `key = row*num_nodes + col` 在 NPU 上构造，使用平台排序原语
 （`torch.sort`）得到有序键与置换；相邻键比较 + `nonzero` 得到每个重复段的起点
-`indptr` 与唯一边数 `U`，再用 `index_select` 取出每条唯一边的首个代表边。自定义
-Ascend C kernel（`csrc/npu/coalesce/op_kernel/arch22/`）按 `indptr` 把排序后
-`edge_attr` 的每个连续段向量归约成一行（`sum`/`mean`/`min`/`max`，fp16 在 fp32
-累加后回写），各 AIV 分担一段连续 segment；无重复输入退化为每段一行的情形。
+`indptr` 与唯一边数 `U`，再用 `index_select` 取出每条唯一边的首个代表边。排序、
+去重与参数校验由两个架构共用的 Host 流水线完成，仅段归约内核不同：
 
-测试位于 `test/coalesce/arch22/`。
+- A2/A3（`csrc/npu/coalesce/op_kernel/arch22/`）：Ascend C 向量归约，各 AIV 分担
+  一段连续 segment，按 `indptr` 把排序后 `edge_attr` 的每个连续段归约成一行
+  （`sum`/`mean`/`min`/`max`，fp16 在 fp32 累加后回写）。
+- Ascend 950（`csrc/npu/coalesce/op_kernel/arch35/`）：SIMT 内核，一个输出元素由
+  一个线程负责，线程在 `indptr` 限定的连续 segment 上顺序归约；fp32 累加，fp16
+  只在最终回写时舍入一次；`min`/`max` 传播 NaN 并对相等值取段内首个；所有偏移
+  都能落入 int32 时使用窄索引模板。
+
+无重复输入退化为每段一行的情形。
+
+测试位于 `test/coalesce/arch22/` 与 `test/coalesce/arch35/`（arch35 复用同一套用例）。
 
 ### grid_cluster — 规则网格聚类
 

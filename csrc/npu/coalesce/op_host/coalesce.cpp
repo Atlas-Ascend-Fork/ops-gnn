@@ -12,12 +12,20 @@
 //
 // Sorting and duplicate detection run on the NPU through the standard tensor
 // primitives (sort / comparison / nonzero / gather). The deduplicated segments
-// are contiguous in sorted order, so the custom Ascend C kernel
-// (op_kernel/arch22/coalesce.cpp) folds each segment of edge_attr into one row.
+// are contiguous in sorted order, so an architecture-specific Ascend C kernel
+// folds each segment of edge_attr into one row: a vector reduction on A2/A3
+// (op_kernel/arch22) and one SIMT thread per output element on Ascend 950
+// (op_kernel/arch35). The sort/dedup pipeline and validation are shared.
 
 #include "coalesce.h"
+#ifdef OPSGNN_DAV_2201
 #include "coalesce/op_kernel/arch22/coalesce.h"
 #include "coalesce/op_kernel/arch22/coalesce_tiling.h"
+#else
+#include "coalesce/op_kernel/arch35/coalesce.h"
+#include "coalesce/op_kernel/arch35/coalesce_tiling.h"
+#include "common/aiv_launch_utils.h"
+#endif
 
 #include <algorithm>
 #include <limits>
@@ -32,6 +40,7 @@ namespace {
 
 const char *const kApi = "coalesce";
 
+#ifdef OPSGNN_DAV_2201
 // Minimum number of deduplicated edges handed to one AIV so small inputs do not
 // pay a full-grid launch.
 constexpr uint64_t kMinSegmentsPerCore = 1024;
@@ -40,6 +49,9 @@ constexpr uint64_t kMinSegmentsPerCore = 1024;
 constexpr uint64_t kUbReserveBytes = 8 * 1024;
 
 constexpr uint64_t kMaxTileRows = 512;
+#else
+constexpr int64_t kInt32Limit = std::numeric_limits<int32_t>::max();
+#endif
 
 // Square-root bound of INT64_MAX: num_nodes * num_nodes must not overflow the
 // 64-bit key product that PyG forms.
@@ -98,6 +110,7 @@ int64_t ResolveNumNodes(const torch::Tensor &edge_index, const c10::optional<int
     return resolved;
 }
 
+#ifdef OPSGNN_DAV_2201
 struct DeviceCaps {
     uint32_t cores;
     uint64_t ubBytes;
@@ -111,6 +124,7 @@ DeviceCaps QueryDeviceCaps() {
     TORCH_CHECK(caps.ubBytes > kUbReserveBytes, kApi, ": invalid device UB capacity");
     return caps;
 }
+#endif
 
 // Sort edges by their integer key and gather edge_attr into sorted order.
 std::tuple<torch::Tensor, torch::Tensor> SortByKey(const torch::Tensor &key, bool is_sorted) {
@@ -160,6 +174,7 @@ std::vector<int64_t> AttrOutputShape(const torch::Tensor &attr, int64_t unique) 
 
 // Budget UB tiles (source/work plus fixed acc/out/denom buffers) and launch the
 // arch22 segment-reduction kernel.
+#ifdef OPSGNN_DAV_2201
 void LaunchSegmentReduce(const torch::Tensor &attr, int64_t channels, int64_t reduce,
                          const torch::Tensor &sortedAttr, const torch::Tensor &indptr,
                          int64_t edges, int64_t unique, const torch::Tensor &outAttr,
@@ -200,6 +215,29 @@ void LaunchSegmentReduce(const torch::Tensor &attr, int64_t channels, int64_t re
                                                   outAttr.data_ptr(), tiling, stream);
     TORCH_CHECK(status == ACL_SUCCESS, kApi, ": segment reduction launch failed, acl status ", status);
 }
+#else
+// One SIMT thread owns one output element; the grid is capped at the AIV count
+// and int32 indexing is selected only when every offset of the pass fits it.
+void LaunchSegmentReduce(const torch::Tensor &attr, int64_t channels, int64_t reduce,
+                         const torch::Tensor &sortedAttr, const torch::Tensor &indptr,
+                         int64_t edges, int64_t unique, const torch::Tensor &outAttr,
+                         aclrtStream stream) {
+    const uint64_t work = static_cast<uint64_t>(unique) * static_cast<uint64_t>(channels);
+    const uint64_t needed = (work + COALESCE_THREADS - 1) / COALESCE_THREADS;
+    const uint32_t blocks = ops_gnn::sparse::ResolveAivCoreNum(
+        static_cast<uint32_t>(std::min<uint64_t>(needed, std::numeric_limits<uint32_t>::max())));
+    const int64_t smallLimit = kInt32Limit - static_cast<int64_t>(blocks) * COALESCE_THREADS;
+    const int64_t srcNumel = edges * channels;
+    const int64_t outNumel = unique * channels;
+    const bool small = srcNumel <= smallLimit && outNumel <= smallLimit;
+
+    const CoalesceShape shape{unique, channels};
+    const aclError status = CoalesceSegmentReduce(
+        sortedAttr.data_ptr(), indptr.data_ptr<int64_t>(), outAttr.data_ptr(), shape,
+        static_cast<uint32_t>(reduce), attr.scalar_type() == at::kFloat, small, blocks, stream);
+    TORCH_CHECK(status == ACL_SUCCESS, kApi, ": segment reduction launch failed, acl status ", status);
+}
+#endif
 
 } // namespace
 
