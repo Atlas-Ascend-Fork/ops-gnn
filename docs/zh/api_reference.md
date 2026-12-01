@@ -1754,10 +1754,14 @@ y = spmm(ptr, idx, node_features, rhs=edge_features,
          op="mul", reduce="mean")
 ```
 
-不需要梯度且形状、dtype 满足 Kernel 条件的 `copy_lhs/copy_rhs + sum/max/min`
-优先使用迁移的 NPU Kernel；二元消息、`mean`、高维特征和需要梯度的调用使用
-可求导的 NPU Tensor 组合实现。`copy_rhs` 仅支持 float32；其他路径支持 float16
-和 float32。`empty_value` 在 float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效；float16 内核只支持 0，非零取值会走 Tensor 组合实现。
+不需要梯度时，950（arch35）原生 SIMT Kernel 承担 `copy_lhs/copy_rhs` 与
+`add/sub/mul/div` 全部消息操作，聚合覆盖 `sum/mean/max/min`，支持一维、二维
+特征和广播，并直接实现 `empty_value`。A2/A3（arch22）上
+`copy_lhs/copy_rhs + sum/max/min` 的不改形状调用继续使用迁移 Kernel；二元消息、
+`mean`、高维特征和需要梯度的调用使用可求导的 NPU Tensor 组合实现。`copy_rhs`
+仅支持 float32；其他路径支持 float16 和 float32。A2/A3 的 `empty_value` 在
+float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效，其 float16 内核只支持 0，
+非零取值会走 Tensor 组合实现。
 
 ### bspmm — 批量 CSR 通用聚合
 
@@ -1770,9 +1774,10 @@ ops_gnn.bspmm(
 
 `bspmm` 与 `spmm` 支持相同的消息操作、归约、广播和 autograd。节点或边特征中
 至少一个必须为三维或更高维。二元操作在数量维之后插入值为 1 的维度以对齐
-特征 rank，再执行 PyTorch 广播；输出保留广播后的全部尾部特征维。三维 FP16
-`copy_lhs + sum/max/min` 使用迁移的 BSpMM Kernel，更高维及其他组合由 NPU
-Tensor 运算完成。
+特征 rank，再执行 PyTorch 广播；输出保留广播后的全部尾部特征维。950（arch35）
+上 `bspmm` 同样走原生 SIMT Kernel，覆盖全部消息操作与归约，并把数量维之后的
+所有维度折叠为批量维执行；A2/A3 上三维 FP16 `copy_lhs + sum/max/min` 使用迁移
+的 BSpMM Kernel，更高维及其他组合由 NPU Tensor 运算完成。
 
 ```python
 from ops_gnn import bspmm
@@ -2868,6 +2873,11 @@ pytest test/spmm_max/arch22/test_spmm_max.py -v
 pytest test/spmm_min/arch22/test_spmm_min.py -v
 pytest test/spmm_sum/arch22/test_spmm_sum.py -v
 pytest test/unified_spmm/arch22/test_unified_spmm.py -v
+pytest test/spmm/arch35/test_spmm.py -v
+pytest test/spmm_sum/arch35/test_spmm_sum.py -v
+pytest test/spmm_max/arch35/test_spmm_max.py -v
+pytest test/spmm_min/arch35/test_spmm_min.py -v
+pytest test/unified_spmm/arch35/test_unified_spmm.py -v
 pytest test/gather_csr/arch35/test_gather_csr.py -v
 pytest test/segment_max_csr/arch35/test_segment_max_csr.py -v
 pytest test/graclus_cluster/arch35/test_graclus_cluster.py -v
@@ -2891,6 +2901,13 @@ NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm
 # 高维二元广播：[N,3,1] 与 [E,2,3,4] 聚合为 [M,2,3,4]
 NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm.py \
   --op mul --reduce mean --lhs-shape 3,1 --rhs-shape 2,3,4
+# 950（arch35）原生内核性能测试，脚本按平台单独记录
+NPU_DEVICE_ID=<device_id> python test/spmm/arch35/benchmark_spmm.py --op mul --reduce mean
+NPU_DEVICE_ID=<device_id> python test/spmm/arch35/benchmark_spmm.py --batches 4
+NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch35/benchmark_spmm_sum.py
+NPU_DEVICE_ID=<device_id> python test/spmm_max/arch35/benchmark_spmm_max.py
+NPU_DEVICE_ID=<device_id> python test/spmm_min/arch35/benchmark_spmm_min.py
+NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch35/benchmark_unified_spmm.py
 
 # 运行 radius 官方标杆性能测试
 python test/radius/arch35/benchmark_radius.py

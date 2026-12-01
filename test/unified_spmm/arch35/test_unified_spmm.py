@@ -1,0 +1,308 @@
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
+# This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+# CANN Open Software License Agreement Version 2.0 (the "License").
+# Please refer to the License for details. You may not use this file except in compliance with the License.
+# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE in the root of the software repository for the full text of the License.
+
+"""Message-op and reduction matrix of the native arch35 SpMM kernel.
+
+On the 950 build ``ops_gnn.spmm`` forwards every message op and reduction to the
+same SIMT kernel, so this suite covers the matrix that the arch22 build spreads
+over ``unified_spmm_csr`` and the reduce-specific entry points.
+"""
+import os
+import runpy
+from pathlib import Path
+
+import pytest
+import torch
+
+unified_spmm_reference = runpy.run_path(
+    Path(__file__).with_name("golden.py"))["unified_spmm_reference"]
+
+MESSAGE_OPS = ["add", "sub", "mul", "div"]
+REDUCES = ["sum", "mean", "min", "max"]
+
+
+@pytest.fixture
+def op():
+    pytest.importorskip("torch_npu")
+    if not torch.npu.is_available():
+        pytest.skip("Ascend NPU required")
+    torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
+    from ops_gnn import spmm
+    return spmm
+
+
+@pytest.fixture
+def bop():
+    pytest.importorskip("torch_npu")
+    if not torch.npu.is_available():
+        pytest.skip("Ascend NPU required")
+    torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
+    from ops_gnn import bspmm
+    return bspmm
+
+
+def make_destination_csr(num_src, num_dst, num_edges, index_dtype, seed=42):
+    generator = torch.Generator().manual_seed(seed)
+    src = torch.randint(num_src, (num_edges,), generator=generator)
+    dst = torch.randint(num_dst, (num_edges,), generator=generator)
+    order = torch.argsort(dst, stable=True)
+    ptr = torch.cat([
+        torch.zeros(1, dtype=torch.long),
+        torch.bincount(dst, minlength=num_dst).cumsum(0),
+    ]).to(index_dtype)
+    return ptr, src[order].to(index_dtype), order
+
+
+def assert_reference_result(got, expected, reduce, dtype):
+    got = got.cpu()
+    if reduce in ("min", "max") or (reduce == "sum" and
+                                    dtype == torch.float32):
+        torch.testing.assert_close(got, expected, rtol=0, atol=0,
+                                   equal_nan=True)
+    elif dtype == torch.float16 and reduce == "sum":
+        # The kernel rounds after every half addition; the CPU reference keeps
+        # an fp32 intermediate, so allow the half rounding error.
+        torch.testing.assert_close(got, expected, rtol=1e-3, atol=1e-3,
+                                   equal_nan=True)
+    elif dtype == torch.float16:
+        torch.testing.assert_close(got, expected, rtol=1e-2, atol=5e-2,
+                                   equal_nan=True)
+    else:
+        # The kernel sums a row sequentially; the CPU reference reduces it with
+        # index_add_, so a float32 mean may differ in the last bit.
+        torch.testing.assert_close(got, expected, rtol=1e-6, atol=1e-6,
+                                   equal_nan=True)
+
+
+def test_reference():
+    ptr = torch.tensor([0, 0, 2, 3])
+    idx = torch.tensor([0, 2, 1])
+    x = torch.tensor([[1, -2], [3, 4], [-5, 6]], dtype=torch.float16)
+    expected = {
+        "sum": torch.tensor([[0, 0], [-4, 4], [3, 4]]),
+        "min": torch.tensor([[0, 0], [-5, -2], [3, 4]]),
+        "max": torch.tensor([[0, 0], [1, 6], [3, 4]]),
+    }
+    for reduce, values in expected.items():
+        torch.testing.assert_close(
+            unified_spmm_reference(ptr, idx, x, reduce), values.to(
+                torch.float16), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+@pytest.mark.parametrize("n", [1, 15, 16, 17, 33, 127])
+@pytest.mark.parametrize("index_dtype", [torch.int32, torch.int64])
+def test_copy_lhs(op, reduce, dtype, n, index_dtype):
+    ptr = torch.tensor([0, 0, 3, 4, 7], dtype=index_dtype)
+    idx = torch.tensor([0, 2, 1, 3, 1, 2, 0], dtype=index_dtype)
+    x = ((torch.arange(4 * n).reshape(4, n) % 11) - 5).to(dtype)
+    expected = unified_spmm_reference(ptr, idx, x, reduce)
+    got = op(ptr.npu(), idx.npu(), x.npu(), reduce=reduce)
+    assert_reference_result(got, expected, reduce, dtype)
+
+
+@pytest.mark.parametrize("n", [1, 17, 33])
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_copy_rhs(op, n, reduce):
+    ptr = torch.tensor([0, 0, 3, 5])
+    idx = torch.tensor([2, 0, 1, 1, 0])
+    edge_features = ((torch.arange(5 * n).reshape(5, n) % 7) - 3).float()
+    expected = unified_spmm_reference(ptr, idx, edge_features, reduce,
+                                      "copy_rhs")
+    got = op(ptr.npu(), idx.npu(), edge_features.npu(),
+             op="copy_rhs", reduce=reduce)
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+@pytest.mark.parametrize("message_op", MESSAGE_OPS)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_full_matrix(op, message_op, reduce, dtype):
+    ptr = torch.tensor([0, 2, 4, 5])
+    idx = torch.tensor([0, 2, 1, 0, 2])
+    lhs = ((torch.arange(3 * 5).reshape(3, 5) % 7) - 3).to(dtype)
+    values = ((torch.arange(5 * 5).reshape(5, 5) % 5) + 1).to(dtype)
+    expected = unified_spmm_reference(ptr, idx, lhs, reduce, message_op, values)
+    got = op(ptr.npu(), idx.npu(), lhs.npu(), op=message_op,
+             reduce=reduce, rhs=values.npu())
+    assert_reference_result(got, expected, reduce, dtype)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+def test_special_values(op, reduce, dtype):
+    ptr = torch.tensor([0, 1, 3, 3])
+    idx = torch.tensor([0, 0, 1])
+    x = torch.tensor([[float("inf"), float("nan"), -2],
+                      [-float("inf"), 3, 4]], dtype=dtype)
+    expected = unified_spmm_reference(ptr, idx, x, reduce)
+    torch.testing.assert_close(
+        op(ptr.npu(), idx.npu(), x.npu(), reduce=reduce).cpu(), expected,
+        equal_nan=True, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("m,k", [(0, 0), (0, 2), (1, 0), (5, 0), (5, 2)])
+def test_empty(op, m, k):
+    ptr = torch.zeros(m + 1, dtype=torch.int64, device="npu")
+    idx = torch.empty(0, dtype=torch.int64, device="npu")
+    x = torch.empty(k, 17, dtype=torch.float32, device="npu")
+    torch.testing.assert_close(op(ptr, idx, x).cpu(), torch.zeros(m, 17))
+
+
+def test_fp16_mean_large_degree(op):
+    degree = 1 << 16
+    ptr = torch.tensor([0, degree], dtype=torch.int64)
+    idx = torch.zeros(degree, dtype=torch.int64)
+    x = torch.ones((1, 1), dtype=torch.float16)
+    rhs = torch.zeros((degree, 1), dtype=torch.float16)
+    rhs[0, 0] = 1
+
+    got = op(ptr.npu(), idx.npu(), x.npu(), op="mul", reduce="mean",
+             rhs=rhs.npu())
+    expected = torch.tensor([[1.0 / degree]], dtype=torch.float16)
+
+    if got.dtype != torch.float16:
+        raise AssertionError(f"mean must keep float16, got {got.dtype}")
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
+def test_noncontiguous_and_out(op):
+    ptr = torch.tensor([0, 99, 2, 99, 3, 99], device="npu")[::2]
+    idx = torch.tensor([0, 99, 1, 99, 0, 99], device="npu")[::2]
+    x = torch.arange(34, device="npu", dtype=torch.float32).reshape(17, 2).t()
+    out = torch.empty(2, 17, device="npu", dtype=torch.float32)
+    expected = unified_spmm_reference(ptr.cpu(), idx.cpu(), x.cpu(), "sum")
+    got = op(ptr, idx, x, out=out)
+    if got.data_ptr() != out.data_ptr():
+        raise AssertionError("operator did not return the supplied out tensor")
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("reduce,spmm_op", [("median", "copy_lhs"),
+                                            ("sum", "copy_src")])
+def test_bad_modes(op, reduce, spmm_op):
+    ptr = torch.tensor([0, 1], device="npu")
+    idx = torch.tensor([0], device="npu")
+    x = torch.ones(1, 17, device="npu", dtype=torch.float32)
+    with pytest.raises(RuntimeError, match="spmm"):
+        op(ptr, idx, x, op=spmm_op, reduce=reduce)
+
+
+def test_bad_copy_rhs_shape(op):
+    ptr = torch.tensor([0, 2], device="npu")
+    idx = torch.tensor([0, 0], device="npu")
+    x = torch.ones(1, 17, device="npu", dtype=torch.float32)
+    with pytest.raises(RuntimeError, match="spmm"):
+        op(ptr, idx, x, op="copy_rhs")
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_copy_rhs_rejects_fp16(op, reduce):
+    ptr = torch.tensor([0, 1], device="npu")
+    idx = torch.tensor([0], device="npu")
+    x = torch.ones(1, 17, dtype=torch.float16, device="npu")
+    with pytest.raises(RuntimeError, match="copy_rhs supports only float32"):
+        op(ptr, idx, x, op="copy_rhs", reduce=reduce)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_copy_rhs_special_values(op, reduce):
+    ptr = torch.tensor([0, 1, 3, 3])
+    idx = torch.tensor([0, 0, 0])
+    edge_features = torch.tensor([
+        [float("inf"), float("nan"), -2],
+        [-float("inf"), 3, 4],
+        [5, -1, float("nan")],
+    ], dtype=torch.float32)
+    expected = unified_spmm_reference(ptr, idx, edge_features, reduce,
+                                      "copy_rhs")
+    got = op(ptr.npu(), idx.npu(), edge_features.npu(),
+             op="copy_rhs", reduce=reduce)
+    torch.testing.assert_close(got.cpu(), expected, equal_nan=True, rtol=0,
+                               atol=0)
+
+
+@pytest.mark.parametrize("reduce", ["sum", "max", "min"])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32])
+@pytest.mark.parametrize("index_dtype", [torch.int32, torch.int64])
+def test_reference_copy_lhs_dtype_reduce_idtype(op, reduce, dtype,
+                                                index_dtype):
+    ptr, idx, _ = make_destination_csr(10, 10, 30, index_dtype)
+    x = torch.rand(10, 4, generator=torch.Generator().manual_seed(7)).to(dtype)
+    expected = unified_spmm_reference(ptr, idx, x, reduce)
+    got = op(ptr.npu(), idx.npu(), x.npu(), reduce=reduce)
+    assert_reference_result(got, expected, reduce, dtype)
+
+
+@pytest.mark.parametrize("feature_dim", [1, 4, 13, 64, 128, 256])
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_copy_rhs_feature_dimensions(op, feature_dim, reduce):
+    ptr, idx, _ = make_destination_csr(10, 10, 30, torch.int64)
+    edge_features = torch.rand(
+        30, feature_dim, generator=torch.Generator().manual_seed(feature_dim + 1)
+    )
+    expected = unified_spmm_reference(ptr, idx, edge_features, reduce,
+                                      "copy_rhs")
+    got = op(ptr.npu(), idx.npu(), edge_features.npu(),
+             op="copy_rhs", reduce=reduce)
+    assert_reference_result(got, expected, reduce, torch.float32)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_copy_rhs_matches_copy_lhs(op, reduce):
+    ptr, idx, _ = make_destination_csr(5, 5, 10, torch.int64)
+    node_features = torch.rand(
+        5, 4, generator=torch.Generator().manual_seed(31))
+    edge_features = node_features[idx.long()]
+    lhs = op(ptr.npu(), idx.npu(), node_features.npu(),
+             op="copy_lhs", reduce=reduce)
+    rhs = op(ptr.npu(), idx.npu(), edge_features.npu(),
+             op="copy_rhs", reduce=reduce)
+    torch.testing.assert_close(lhs.cpu(), rhs.cpu(), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("message_op", ["add", "sub", "mul", "div"])
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_binary_messages(op, message_op, reduce):
+    ptr = torch.tensor([0, 2, 4])
+    idx = torch.tensor([0, 2, 1, 0])
+    lhs = torch.tensor([[2.0, 4.0], [3.0, 8.0], [5.0, 6.0]])
+    rhs = torch.tensor([[1.0, 2.0], [2.0, 3.0], [4.0, 2.0], [5.0, 4.0]])
+    expected = unified_spmm_reference(ptr, idx, lhs, reduce, message_op, rhs)
+    got = op(ptr.npu(), idx.npu(), lhs.npu(), op=message_op,
+             reduce=reduce, rhs=rhs.npu())
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("rank", [3, 4, 5])
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_bspmm_arbitrary_rank(bop, rank, reduce):
+    ptr = torch.tensor([0, 2, 3])
+    idx = torch.tensor([0, 2, 1])
+    shape = (3,) + tuple(range(2, rank + 1))
+    size = torch.tensor(shape).prod().item()
+    x = torch.arange(size, dtype=torch.float32).reshape(shape)
+    expected = unified_spmm_reference(ptr, idx, x, reduce)
+    got = bop(ptr.npu(), idx.npu(), x.npu(), reduce=reduce)
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("reduce", REDUCES)
+def test_bspmm_rank_alignment(bop, reduce):
+    ptr = torch.tensor([0, 2, 4])
+    idx = torch.tensor([0, 2, 1, 0])
+    lhs = torch.arange(3 * 3, dtype=torch.float32).reshape(3, 3, 1) + 1
+    rhs = torch.arange(
+        4 * 2 * 3 * 4, dtype=torch.float32).reshape(4, 2, 3, 4) + 1
+    expected = unified_spmm_reference(ptr, idx, lhs, reduce, op="mul", rhs=rhs)
+    got = bop(ptr.npu(), idx.npu(), lhs.npu(), op="mul",
+              reduce=reduce, rhs=rhs.npu())
+    if tuple(got.shape) != (2, 2, 3, 4):
+        raise AssertionError(f"unexpected shape {tuple(got.shape)}")
+    torch.testing.assert_close(got.cpu(), expected, rtol=0, atol=0)

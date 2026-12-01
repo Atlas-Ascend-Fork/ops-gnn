@@ -1896,13 +1896,17 @@ y = spmm(ptr, idx, node_features, rhs=edge_features,
          op="mul", reduce="mean")
 ```
 
-No-gradient `copy_lhs/copy_rhs + sum/max/min` calls whose shapes and dtypes
-match a kernel path use the migrated NPU kernels. Binary messages, `mean`,
-higher-rank features, and calls requiring gradients use differentiable NPU
-tensor operations. `copy_rhs` supports float32; the other paths support float16
-and float32. `empty_value` is honoured directly by the float32
-`copy_lhs/copy_rhs` kernels; the float16 kernels only write 0, so a non-zero
-value takes the tensor-composition path.
+Without gradients, the native Ascend 950 (arch35) SIMT kernel handles every
+message operation (`copy_lhs`, `copy_rhs`, `add`, `sub`, `mul`, `div`) and every
+reduction (`sum`, `mean`, `max`, `min`) for one- and two-dimensional features,
+including broadcasting, and honours `empty_value` directly. On A2/A3 (arch22),
+no-gradient `copy_lhs/copy_rhs + sum/max/min` calls whose shapes and dtypes
+match a kernel path still use the migrated NPU kernels; binary messages,
+`mean`, higher-rank features, and calls requiring gradients use differentiable
+NPU tensor operations. `copy_rhs` supports float32; the other paths support
+float16 and float32. On A2/A3, `empty_value` is honoured directly by the
+float32 `copy_lhs/copy_rhs` kernels; their float16 kernels only write 0, so a
+non-zero value takes the tensor-composition path.
 
 ### bspmm — General Batched CSR Aggregation
 
@@ -1917,9 +1921,11 @@ ops_gnn.bspmm(
 autograd as `spmm`. At least one node or edge feature tensor must have rank
 three or higher. For binary operations, missing feature dimensions are inserted
 after the item axis before PyTorch broadcasting, and the output retains every
-broadcast trailing dimension. Rank-3 FP16 `copy_lhs + sum/max/min` calls use the
-migrated BSpMM kernels; higher-rank and other combinations use NPU tensor
-operations.
+broadcast trailing dimension. On Ascend 950 (arch35), `bspmm` uses the same
+native SIMT kernel as `spmm`, covering every message operation and reduction and
+folding all axes after the item axis into one batch axis. On A2/A3, rank-3 FP16
+`copy_lhs + sum/max/min` calls use the migrated BSpMM kernels; higher-rank and
+other combinations use NPU tensor operations.
 
 ```python
 from ops_gnn import bspmm
@@ -3127,6 +3133,11 @@ pytest test/spmm_max/arch22/test_spmm_max.py -v
 pytest test/spmm_min/arch22/test_spmm_min.py -v
 pytest test/spmm_sum/arch22/test_spmm_sum.py -v
 pytest test/unified_spmm/arch22/test_unified_spmm.py -v
+pytest test/spmm/arch35/test_spmm.py -v
+pytest test/spmm_sum/arch35/test_spmm_sum.py -v
+pytest test/spmm_max/arch35/test_spmm_max.py -v
+pytest test/spmm_min/arch35/test_spmm_min.py -v
+pytest test/unified_spmm/arch35/test_unified_spmm.py -v
 pytest test/gather_csr/arch35/test_gather_csr.py -v
 pytest test/segment_max_csr/arch35/test_segment_max_csr.py -v
 pytest test/graclus_cluster/arch35/test_graclus_cluster.py -v
@@ -3150,6 +3161,13 @@ NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm
 # Higher-rank binary broadcast: [N,3,1] and [E,2,3,4] reduce to [M,2,3,4]
 NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm.py \
   --op mul --reduce mean --lhs-shape 3,1 --rhs-shape 2,3,4
+# Ascend 950 (arch35) native-kernel benchmarks, reported per platform
+NPU_DEVICE_ID=<device_id> python test/spmm/arch35/benchmark_spmm.py --op mul --reduce mean
+NPU_DEVICE_ID=<device_id> python test/spmm/arch35/benchmark_spmm.py --batches 4
+NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch35/benchmark_spmm_sum.py
+NPU_DEVICE_ID=<device_id> python test/spmm_max/arch35/benchmark_spmm_max.py
+NPU_DEVICE_ID=<device_id> python test/spmm_min/arch35/benchmark_spmm_min.py
+NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch35/benchmark_unified_spmm.py
 
 # Run the radius official-baseline performance benchmark
 python test/radius/arch35/benchmark_radius.py

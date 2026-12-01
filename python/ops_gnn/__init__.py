@@ -158,6 +158,8 @@ else:
     from .gather_csr import gather_csr
     from .csr_transpose import csr_transpose
     from .fps import fps
+    from .bspmm import bspmm
+    from .spmm import spmm
     from .graclus_cluster import graclus_cluster
     from .gather_coo import gather_coo
     from .grid_cluster import grid_cluster
@@ -191,6 +193,8 @@ else:
         'non_diag_mask',
         'torch_sparse_random_walk',
         'torch_sparse_random_walk_with_rand',
+        'spmm',
+        'bspmm',
         'gather_csr',
         'csr_transpose',
         'fps',

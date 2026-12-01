@@ -62,6 +62,7 @@
 #include "ptr2ind/op_host/ptr2ind.h"
 #include "spadd/op_host/spadd.h"
 #include "spspmm/op_host/spspmm.h"
+#include "spmm/op_host/spmm.h"
 #include "torch_sparse_spmm/op_host/torch_sparse_spmm.h"
 #include "non_diag_mask/op_host/non_diag_mask.h"
 #include "torch_sparse_random_walk/op_host/torch_sparse_random_walk.h"
@@ -477,6 +478,32 @@ void BindTorchSparseSpmm(py::module_& m)
     torch_sparse_spmm.def("tensor_version", &opsgnn::TorchSparseSpmmTensorVersion, py::arg("tensor"));
 }
 
+// Native arch35 CSR SpMM. The four reduce-specific symbols keep the arch22
+// signatures; ``spmm_csr`` carries the full message matrix used by
+// ``ops_gnn.spmm``/``bspmm``.
+void BindArch35Spmm(py::module_& m)
+{
+    m.def("spmm_sum_csr", &opsgnn::SpmmSumCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x"), py::arg("out") = py::none(), "CSR SpMM sum on Ascend 950",
+          py::call_guard<ExternalCsrProofBoundary>());
+    m.def("spmm_max_csr", &opsgnn::SpmmMaxCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x"), py::arg("out") = py::none(), "CSR SpMM max on Ascend 950",
+          py::call_guard<ExternalCsrProofBoundary>());
+    m.def("spmm_min_csr", &opsgnn::SpmmMinCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x"), py::arg("out") = py::none(), "CSR SpMM min on Ascend 950",
+          py::call_guard<ExternalCsrProofBoundary>());
+    m.def("unified_spmm_csr", &opsgnn::UnifiedSpmmCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x"), py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
+          py::arg("out") = py::none(), py::arg("empty_value") = py::none(),
+          "Unified two-dimensional CSR SpMM on Ascend 950",
+          py::call_guard<ExternalCsrProofBoundary>());
+    m.def("spmm_csr", &opsgnn::SpmmCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x") = py::none(), py::arg("rhs") = py::none(), py::arg("op") = "copy_lhs",
+          py::arg("reduce") = "sum", py::arg("out") = py::none(),
+          py::arg("empty_value") = py::none(),
+          "Generalized CSR SpMM on Ascend 950", py::call_guard<ExternalCsrProofBoundary>());
+}
+
 
 void BindMatrixExp(py::module_& m)
 {
@@ -549,6 +576,7 @@ void BindArch35(py::module_& m)
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),
           py::arg("end") = py::none(), "Regular grid clustering on NPU");
     BindTorchSparseSpmm(m);
+    BindArch35Spmm(m);
     RegisterSpadd(m);
     RegisterSpspmm(m);
     BindSegmentCoo(m);

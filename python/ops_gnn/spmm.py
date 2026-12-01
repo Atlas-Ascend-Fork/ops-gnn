@@ -17,11 +17,13 @@ from . import _pybind
 
 _MESSAGE_OPS = {"copy_lhs", "copy_rhs", "add", "sub", "mul", "div"}
 _REDUCE_OPS = {"sum", "max", "min", "mean"}
-_NATIVE_REDUCES = {"sum", "max", "min"}
-_FP16_COPY_LHS_IMPL = {
-    "sum": _pybind.spmm_sum_csr,
-    "max": _pybind.spmm_max_csr,
-    "min": _pybind.spmm_min_csr,
+# The 950 build binds one generalized symbol; the arch22 build keeps the three
+# fp16 reduce symbols. Resolve lazily so this module imports on both builds.
+_NATIVE_GENERIC = getattr(_pybind, "spmm_csr", None)
+_COPY_LHS_SYMBOLS = {
+    "sum": "spmm_sum_csr",
+    "max": "spmm_max_csr",
+    "min": "spmm_min_csr",
 }
 
 
@@ -249,44 +251,121 @@ def _normalize_empty_value(request: _SpmmRequest) -> Optional[float]:
     return value
 
 
-def _run_copy_lhs_kernel(request: _SpmmRequest, lhs: torch.Tensor,
-                         grad_required: bool) -> Optional[torch.Tensor]:
-    if grad_required or request.op != "copy_lhs":
-        return None
-    if request.batched:
-        if lhs.dim() != 3:
+def _operand_layout(value: torch.Tensor) -> Tuple[int, int, int]:
+    """Item, flattened-batch and feature extents of one feature tensor."""
+    if value.dim() == 1:
+        return value.shape[0], 1, 1
+    batches = 1
+    for size in value.shape[1:-1]:
+        batches *= size
+    return value.shape[0], batches, value.shape[-1]
+
+
+def _kernel_trailing(lhs: Optional[torch.Tensor],
+                     rhs: Optional[torch.Tensor]) -> Optional[Tuple[int, ...]]:
+    """Return the output trailing shape when one SIMT launch can express it.
+
+    The 950 kernel flattens every middle axis into one batch axis, so an operand
+    may broadcast only when each of its middle/feature extents is one or the
+    output extent. Anything else stays on the shared combination path.
+    """
+    if lhs is not None and rhs is not None:
+        try:
+            trailing = torch.broadcast_shapes(lhs.shape[1:], rhs.shape[1:])
+        except RuntimeError:
             return None
-        if lhs.dtype == torch.float16 and request.reduce in _NATIVE_REDUCES \
-                and request.empty_value in (None, 0.0):
-            implementation = _FP16_COPY_LHS_IMPL[request.reduce]
-            return implementation(request.indptr, request.indices, lhs, request.out)
-        if lhs.dtype == torch.float32 and request.reduce in _NATIVE_REDUCES:
-            return _pybind.unified_spmm_csr(
-                request.indptr, request.indices, lhs, request.op,
-                request.reduce, request.out, request.empty_value)
+    elif lhs is not None:
+        trailing = tuple(lhs.shape[1:])
+    else:
+        trailing = tuple(rhs.shape[1:])
+    batches = 1
+    for size in trailing[:-1]:
+        batches *= size
+    features = trailing[-1] if trailing else 1
+    for value in (lhs, rhs):
+        if value is None:
+            continue
+        _, value_batches, value_features = _operand_layout(value)
+        if value_batches not in (1, batches) or value_features not in (1, features):
+            return None
+    return trailing
+
+
+def _run_arch22_copy_lhs(request: _SpmmRequest, lhs: torch.Tensor,
+                         empty_value: Optional[float]) -> Optional[torch.Tensor]:
+    """arch22 ``copy_lhs`` entry, or ``None`` when the shape is unsupported."""
+    if request.op != "copy_lhs":
         return None
-    if lhs.dim() != 2 or request.reduce not in _NATIVE_REDUCES:
+    symbol = _COPY_LHS_SYMBOLS.get(request.reduce)
+    implementation = getattr(_pybind, symbol, None) if symbol else None
+    if implementation is None:
         return None
-    if lhs.dtype == torch.float16 and request.empty_value in (None, 0.0):
-        implementation = _FP16_COPY_LHS_IMPL[request.reduce]
+    if lhs.dim() != (3 if request.batched else 2):
+        return None
+    if lhs.dtype == torch.float16:
+        if empty_value not in (None, 0.0):
+            return None
         return implementation(request.indptr, request.indices, lhs, request.out)
-    if lhs.dtype == torch.float32:
-        return _pybind.unified_spmm_csr(
-            request.indptr, request.indices, lhs, request.op,
-            request.reduce, request.out, request.empty_value)
-    return None
-
-
-def _run_copy_rhs_kernel(request: _SpmmRequest, edge: torch.Tensor,
-                         grad_required: bool) -> Optional[torch.Tensor]:
-    if grad_required or request.batched or request.op != "copy_rhs":
+    if lhs.dtype != torch.float32:
         return None
-    supported = edge.dim() == 2 and edge.dtype == torch.float32
-    if supported and request.reduce != "mean":
-        return _pybind.unified_spmm_csr(
-            request.indptr, request.indices, edge, request.op,
-            request.reduce, request.out, request.empty_value)
+    unified = getattr(_pybind, "unified_spmm_csr", None)
+    if unified is None:
+        return None
+    return unified(request.indptr, request.indices, lhs, request.op,
+                   request.reduce, request.out, empty_value)
+
+
+def _run_arch22_copy_rhs(request: _SpmmRequest, edge: torch.Tensor,
+                         empty_value: Optional[float]) -> Optional[torch.Tensor]:
+    """arch22 ``copy_rhs`` entry; only two-dimensional float32 is native."""
+    if request.op != "copy_rhs" or request.batched:
+        return None
+    if edge.dim() != 2 or edge.dtype != torch.float32 or request.reduce == "mean":
+        return None
+    unified = getattr(_pybind, "unified_spmm_csr", None)
+    if unified is None:
+        return None
+    return unified(request.indptr, request.indices, edge, request.op,
+                   request.reduce, request.out, empty_value)
+
+
+def _run_arch22_native(request: _SpmmRequest, lhs: Optional[torch.Tensor],
+                       edge: Optional[torch.Tensor], grad_required: bool,
+                       empty_value: Optional[float]) -> Optional[torch.Tensor]:
+    """Native arch22 entry points; the 950 build resolves none of these."""
+    if grad_required:
+        return None
+    if lhs is not None:
+        return _run_arch22_copy_lhs(request, lhs, empty_value)
+    if edge is not None:
+        return _run_arch22_copy_rhs(request, edge, empty_value)
     return None
+
+
+def _run_native(request: _SpmmRequest, lhs: Optional[torch.Tensor],
+                edge: Optional[torch.Tensor], grad_required: bool,
+                empty_value: Optional[float]) -> Optional[torch.Tensor]:
+    """Run the native path when this build and the operands can express it."""
+    if grad_required:
+        return None
+    if _NATIVE_GENERIC is None:
+        return _run_arch22_native(request, lhs, edge, grad_required, empty_value)
+    if lhs is None and request.op != "copy_rhs":
+        return None
+    if request.op == "copy_rhs" and edge.dtype != torch.float32:
+        return None
+    ranks = [value.dim() for value in (lhs, edge) if value is not None]
+    if request.batched:
+        if max(ranks) < 3:
+            return None
+    elif any(rank > 2 for rank in ranks):
+        return None
+    if _kernel_trailing(lhs, edge) is None:
+        return None
+    result = _NATIVE_GENERIC(request.indptr, request.indices, lhs, edge,
+                             request.op, request.reduce, request.out,
+                             0.0 if empty_value is None else empty_value)
+    return request.out if request.out is not None else result
 
 
 def _spmm(request: _SpmmRequest) -> torch.Tensor:
@@ -300,19 +379,14 @@ def _spmm(request: _SpmmRequest) -> torch.Tensor:
             f"{api}: op must be copy_lhs, copy_rhs, add, sub, mul or div")
     if not isinstance(request.reduce, str) or request.reduce not in _REDUCE_OPS:
         raise RuntimeError(f"{api}: reduce must be sum, max, min or mean")
-    _normalize_empty_value(request)
+    empty_value = _normalize_empty_value(request)
     lhs, edge = _normalize_operands(request.x, request.rhs, request.op)
     grad_required = any(
         value is not None and value.requires_grad for value in (lhs, edge))
 
-    if lhs is not None:
-        result = _run_copy_lhs_kernel(request, lhs, grad_required)
-        if result is not None:
-            return result
-    if edge is not None:
-        result = _run_copy_rhs_kernel(request, edge, grad_required)
-        if result is not None:
-            return result
+    result = _run_native(request, lhs, edge, grad_required, empty_value)
+    if result is not None:
+        return result
 
     _validate_tensors(request, lhs, edge)
     if request.op == "copy_rhs" and edge.dtype != torch.float32:
@@ -320,7 +394,7 @@ def _spmm(request: _SpmmRequest) -> torch.Tensor:
     _validate_csr(request.indptr, request.indices, lhs, edge)
     messages = _messages(request.indices, lhs, edge, request.op)
     result = _reduce_messages(request.indptr, messages, request.reduce,
-                              request.empty_value)
+                              empty_value)
     return _write_out(result, request.out, grad_required)
 
 
