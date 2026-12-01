@@ -9,6 +9,7 @@
 """Per-edge-type COO row-wise sampling (DGL COORowWisePerEtypeSampling)."""
 __all__ = ["coo_row_wise_per_etype_sampling"]
 
+import operator
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple, Union
 
@@ -83,8 +84,19 @@ def _resolve_seed(seed: Optional[int]) -> int:
     return seed
 
 
+def _as_index(name, x):
+    if isinstance(x, bool):
+        raise TypeError(
+            f"coo_row_wise_per_etype_sampling: {name} entries must be int")
+    try:
+        return operator.index(x)
+    except TypeError:
+        raise TypeError(
+            f"coo_row_wise_per_etype_sampling: {name} entries must be int") from None
+
+
 def _parse_offsets(eid2etype_offset, nnz):
-    offsets = [int(x) for x in eid2etype_offset]
+    offsets = [_as_index("eid2etype_offset", x) for x in eid2etype_offset]
     if len(offsets) < 2:
         raise ValueError(
             "coo_row_wise_per_etype_sampling: eid2etype_offset needs at least 2 entries")
@@ -104,7 +116,7 @@ def _parse_num_samples(num_samples, num_etypes):
     if isinstance(num_samples, int):
         samples = [num_samples] * num_etypes
     else:
-        samples = [int(x) for x in num_samples]
+        samples = [_as_index("num_samples", x) for x in num_samples]
         if len(samples) != num_etypes:
             raise ValueError(
                 "coo_row_wise_per_etype_sampling: num_samples length must equal num_etypes")

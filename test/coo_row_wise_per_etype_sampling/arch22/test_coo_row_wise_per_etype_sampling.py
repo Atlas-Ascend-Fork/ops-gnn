@@ -129,3 +129,16 @@ def test_bad_offsets(ops):
         coo_op(row.npu(), col.npu(), rows.npu(), offsets[:-1] + [offsets[-1] - 1], 2)
     with pytest.raises((ValueError, RuntimeError)):
         coo_op(row.npu(), col.npu(), rows.npu(), offsets, [1, 2], seed=1)
+
+
+def test_non_integer_entries_rejected(ops):
+    coo_op, _ = ops
+    row, col, offsets = make_coo()
+    rows = torch.tensor([0], dtype=torch.int32)
+    row_npu, col_npu, rows_npu = row.npu(), col.npu(), rows.npu()
+    for bad_offsets in ([0.0] + offsets[1:], [None] + offsets[1:], [True] + offsets[1:]):
+        with pytest.raises(TypeError):
+            coo_op(row_npu, col_npu, rows_npu, bad_offsets, 2)
+    for bad_samples in ([1.5, 2, 2], [False, 2, 2], ["2", 2, 2], [2, 0.0, 3]):
+        with pytest.raises(TypeError):
+            coo_op(row_npu, col_npu, rows_npu, offsets, bad_samples)
