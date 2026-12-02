@@ -65,7 +65,7 @@ sudo apt install build-essential cmake
 pip install pytest pytest-cov
 ```
 
-## Install ops-gnn
+### Install ops-gnn
 
 ```sh
 # Method 1: pip development mode
@@ -616,8 +616,8 @@ experimental/
     ├── op_kernel/arch22/...
     ├── op_kernel/arch35/...
     └── docs/
-        ├── zh/new_op算子设计文档.md
-        └── en/new_op算子设计文档_en.md
+        ├── zh/new_op_design.md
+        └── en/new_op_design_en.md
 test/experimental/new_op/
 ├── __init__.py
 └── arch22/ or arch35/
@@ -782,6 +782,8 @@ NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch35 -q
 Performance monitoring belongs to the future pipeline; no performance script is included in the product test directory. The complete task-book performance matrix and existing per-case records remain in the separate acceptance evidence.
 
 Full task fixtures, GPU baselines, 400-case functional/performance tools, profiler and optional upstream compatibility tests are retained in the PR validation attachment. Its fixed2 group overlaps mask200/walk200: there are 400 unique performance cases, not402. Functional400 uses a different generated matrix; public multi-neighbor walks are not claimed as cross-backend EXACT. Preserve the original task timing/memory criteria, complete case sets, failures/skips and source/binary identities when reproducing that evidence.
+
+See the [API reference](api_reference.md).
 
 ## Experimental Operators
 

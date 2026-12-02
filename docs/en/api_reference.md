@@ -2011,7 +2011,7 @@ Integers, arg, and L2 use strict comparison. The 40 published A100 cases require
 `T_A100/T_A2 >= 0.6` for every case and measured round under the official configuration.
 Mul, add, and other L1 data types retain `missing_baseline` when no original numeric
 reference exists; they cannot be reported as performance passes.
-See the [Scatter A2 design](../experiment/design/scatter/scatter_A2算子设计文档_en.md)
+See the [Scatter A2 design](../experiment/design/scatter/scatter_A2_design_en.md)
 for resource, special-value, and validation details.
 
 ### spmm — General CSR Aggregation
@@ -2621,7 +2621,7 @@ NPU sparse-dense multiplication for torch_sparse, integrated into the ops_gnn
 build and package. COO supports sum; CSR supports sum/add/mean/min/max, optional
 weights, batching and floating-point sum/mean first-order gradients.
 
-See the [development guide](development_guide.md#torch_sparse_spmm) for building/testing and the [design document](../experiment/design/torch_sparse_spmm/torch_sparse_spmm设计文档_en.md) for implementation details.
+See the [development guide](development_guide.md#torch_sparse_spmm) for building/testing and the [design document](../experiment/design/torch_sparse_spmm/torch_sparse_spmm_design_en.md) for implementation details.
 
 #### Usage
 
@@ -2696,7 +2696,10 @@ def spspmm(
 
 `index_a`/`index_b` are int64 `[2, nnz]` coordinates of the `(m, k)` and `(k, n)`
 operands; `value_a`/`value_b` hold one FP32 or FP16 weight per edge and share one
-dtype. The result is `(index_c, value_c)`: int64 `[2, nnzC]` coordinates and the
+dtype. `m`, `k` and `n` give the matrix shape (`m` rows, inner dimension `k`,
+`n` columns), all non-negative; when `coalesced` is `True` the inputs are assumed
+already row-major coalesced with unique coordinates, and the merge stage is
+skipped. The result is `(index_c, value_c)`: int64 `[2, nnzC]` coordinates and the
 matching weights on the same NPU.
 
 The argument names follow the repository's snake_case style; the positional order
@@ -2714,6 +2717,9 @@ replaced.
   `k == 0` or `n == 0` are rejected.
 - The candidate product count is data dependent; inputs needing more than `2^30`
   candidate slots are rejected explicitly.
+- On arch22 the merge pass keeps `cursors` in UB; when the A dimension exceeds
+  8192, the calling block generates rows using device `cursors`, avoiding the
+  extra row-scale amplification.
 - The result length `nnz(C)` is data dependent, so the host reads a few scalars
   (the input validation flag, the candidate slot count and `nnz(C)`) back from the
   device; every read synchronizes the current NPU stream.
@@ -2732,6 +2738,8 @@ index_b = torch.tensor([[0, 1, 1], [0, 0, 1]], device="npu", dtype=torch.int64)
 value_b = torch.tensor([4.0, 5.0, 6.0], device="npu")
 index_c, value_c = ops_gnn.spspmm(index_a, value_a, index_b, value_b, 2, 2, 2)
 ```
+
+For benchmarks, see the [development guide](development_guide.md#spspmm).
 
 ### spadd — Sparse Matrix Addition
 
@@ -2754,7 +2762,8 @@ def spadd(
 `index_a`/`index_b` are int64 `[2, nnz]` coordinates of the two `(m, n)`
 operands; `value_a`/`value_b` hold one FP32 or FP16 weight per edge and share one
 dtype. `alpha` scales the right operand and must be finite and within the float32
-range. The result is
+range. When `coalesced` is `True` the inputs are assumed already row-major
+coalesced with unique coordinates, and the merge stage is skipped. The result is
 `(index_c, value_c)`: int64 `[2, nnzC]` coordinates and the matching weights on
 the same NPU.
 
@@ -2798,6 +2807,8 @@ index_c, value_c = ops_gnn.spadd(index_a, value_a, index_b, value_b, 2, 2)
 # index_c = [[0, 0, 1, 1], [0, 1, 0, 1]]
 # value_c = [2.0, 5.0, 7.0, 3.0]
 ```
+
+For benchmarks, see the [development guide](development_guide.md#spadd).
 
 ---
 
@@ -3170,7 +3181,7 @@ ops_gnn.matrix_exp(batch, out=provided)  # writes into provided and returns the 
 - Run correctness tests with `pytest test/matrix_exp/arch35/test_matrix_exp.py -v`.
 - Run `python test/matrix_exp/arch35/benchmark_matrix_exp.py --n 2048 --batch 16 --norm 4` to measure median latency for forward, backward, and forward plus backward.
 
-See the [design document](../experiment/design/matrix_exp/matrix_exp算子设计文档_en.md) for implementation details.
+See the [design document](../experiment/design/matrix_exp/matrix_exp_design_en.md) for implementation details.
 
 ### coo_has_duplicate — COO Edge-Pair Duplicate Detection
 

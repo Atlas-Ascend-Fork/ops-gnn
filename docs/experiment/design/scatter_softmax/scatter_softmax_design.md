@@ -1,4 +1,4 @@
-# scatter_softmax 算子设计文档 (A2/A3 arch22, 950 arch35)
+# scatter_softmax 设计文档 (A2/A3 arch22, 950 arch35)
 
 ## 1. 需求与验收口径
 

@@ -1,4 +1,4 @@
-# grid_cluster 算子设计文档
+# grid_cluster 设计文档
 
 ## 修订记录
 
@@ -398,7 +398,7 @@ ops-gnn/
 │   ├── __init__.py
 │   └── grid_cluster.py
 ├── docs/experiment/design/grid_cluster/
-│   └── grid_cluster算子设计文档.md
+│   └── grid_cluster_design.md
 └── test/grid_cluster/arch35/
     ├── grid_cluster_golden.py
     ├── test_grid_cluster.py
@@ -409,5 +409,5 @@ ops-gnn/
 
 - torch_cluster CPU/CUDA/Python 实现；
 - 社区任务书 `grid_cluster_task_doc.md`；
-- 社区算子设计文档模板；
+- 社区设计文档模板；
 - Ascend C 索引类 Tiling 与通用 Tiling 设计原则；

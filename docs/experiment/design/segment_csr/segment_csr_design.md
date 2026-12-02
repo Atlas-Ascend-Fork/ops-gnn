@@ -1,4 +1,4 @@
-# segment_csr 算子设计文档 (Ascend 950PR / arch35)
+# segment_csr 设计文档 (Ascend 950PR / arch35)
 
 ## 1. 需求与验收口径
 

@@ -578,7 +578,7 @@ first, then raise K to 13 (+4 Matmuls).
 | docs | `docs/zh\|en/api_reference.md`, `docs/zh\|en/development_guide.md`, README additions |
 
 **Optional**: English version of the design document
-(`matrix_exp算子设计文档_en.md`, delivered with this PR).
+(`matrix_exp_design_en.md`, delivered with this PR).
 
 ---
 

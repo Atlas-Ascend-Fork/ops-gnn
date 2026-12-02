@@ -1,4 +1,4 @@
-# segment_logsumexp 算子设计文档 (A2/A3 arch22, 950 arch35)
+# segment_logsumexp 设计文档 (A2/A3 arch22, 950 arch35)
 
 ## 1. 需求与验收口径
 

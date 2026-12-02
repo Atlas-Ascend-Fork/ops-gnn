@@ -1856,7 +1856,7 @@ CPU 参考生成不计作 NPU 比较，比较次数不等于唯一测试数，�
 整数、arg 和 L2 使用严格比较。性能沿用原任务书 40 项 A100 表，官方参数下每项、每轮
 均需 `T_A100/T_A2 >= 0.6`；mul、add 和其他 L1 dtype 缺少原数值时保留
 `missing_baseline`，不能记为性能通过。完整资源、特殊值和验证规则见
-[Scatter A2 设计](../experiment/design/scatter/scatter_A2算子设计文档.md)。
+[Scatter A2 设计](../experiment/design/scatter/scatter_A2_design.md)。
 
 ### spmm — CSR 通用聚合
 
@@ -2397,7 +2397,7 @@ cluster = ops_gnn.grid_cluster(pos, size)
 sum/add/mean/min/max、批量输入、可选边权，以及浮点 sum/mean 一阶梯度。
 实现随 `ops_gnn` 统一编译和分发。
 
-构建与测试见 [开发指南](development_guide.md#torch_sparse_spmm)，实现设计见 [设计文档](../experiment/design/torch_sparse_spmm/torch_sparse_spmm设计文档.md)。
+构建与测试见 [开发指南](development_guide.md#torch_sparse_spmm)，实现设计见 [设计文档](../experiment/design/torch_sparse_spmm/torch_sparse_spmm_design.md)。
 
 #### 使用
 
@@ -2928,7 +2928,7 @@ ops_gnn.matrix_exp(batch, out=provided)  # 写入 provided 并返回同一 Tenso
 - 正确性测试运行 `pytest test/matrix_exp/arch35/test_matrix_exp.py -v`
 - 性能测试运行 `python test/matrix_exp/arch35/benchmark_matrix_exp.py --n 2048 --batch 16 --norm 4`，输出前向、反向和前向加反向的中位延迟
 
-实现设计见 [matrix_exp算子设计文档](../experiment/design/matrix_exp/matrix_exp算子设计文档.md)。
+实现设计见 [matrix_exp设计文档](../experiment/design/matrix_exp/matrix_exp_design.md)。
 
 ---
 

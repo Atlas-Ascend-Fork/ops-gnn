@@ -1,4 +1,4 @@
-# scatter_logsumexp 算子设计文档（A2/A3 arch22，950 arch35）
+# scatter_logsumexp 设计文档（A2/A3 arch22，950 arch35）
 
 > 状态：已实现。功能、精度与性能实测数据见对应 PR 的测试报告；本文件说明接口、
 > 语义、复用边界与分块方案。

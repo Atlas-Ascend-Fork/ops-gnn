@@ -1,4 +1,4 @@
-# matrix_exp 算子设计文档 (Ascend 950PR / A5 / arch35)
+# matrix_exp 设计文档 (Ascend 950PR / A5 / arch35)
 
 > 状态：评审稿（迭代一真机验证通过：27 用例分桶全绿，2026-10；算法参数已冻结，见 5.4）
 > 参考：`.agents/skills/ascendc-docs-gen` 详细设计模板；模板中 op_api / op_graph 等模块按本仓库
@@ -504,7 +504,7 @@ S_MAX=136 已验证；后续若精度回退，优先排查 hf32、其次提高 K
 | 测试 | `test/matrix_exp/arch35/test_matrix_exp.py`（fp64 参考内建，见 5.3） |
 | 文档 | `docs/zh\|en/api_reference.md`、`docs/zh\|en/development_guide.md`、README 增补 |
 
-**可选**：英文版设计文档（`matrix_exp算子设计文档_en.md`，已随本 PR 交付）。
+**可选**：英文版设计文档（`matrix_exp_design_en.md`，已随本 PR 交付）。
 
 ---
 

@@ -584,8 +584,8 @@ experimental/
     ├── op_kernel/arch22/...
     ├── op_kernel/arch35/...
     └── docs/
-        ├── zh/new_op算子设计文档.md
-        └── en/new_op算子设计文档_en.md
+        ├── zh/new_op_design.md
+        └── en/new_op_design_en.md
 test/experimental/new_op/
 ├── __init__.py
 └── arch22/或arch35/
@@ -689,7 +689,7 @@ exp.new_op(...)
 并在 `docs/zh/api_reference.md` 中新增“experimental 算子”小节、
 在 `docs/en/api_reference.md` 中新增“Experimental Operators”小节，
 再在各小节下添加对应的 API 条目；已有小节时直接追加条目。
-中英文设计文档保留在算子自身的 `docs/zh|en/`，不放入正式算子设计文档目录，
+中英文设计文档保留在算子自身的 `docs/zh|en/`，不放入正式设计文档目录，
 也不新增独立 README。
 
 ### 6. 验证说明

@@ -395,7 +395,7 @@ ops-gnn/
 │   ├── __init__.py
 │   └── grid_cluster.py
 ├── docs/experiment/design/grid_cluster/
-│   └── grid_cluster算子设计文档.md
+│   └── grid_cluster_design.md
 └── test/grid_cluster/arch35/
     ├── grid_cluster_golden.py
     ├── test_grid_cluster.py
