@@ -1398,6 +1398,48 @@ assert edges.shape == (2, 8)
 
 ---
 
+### csr_get_row_nnz — CSR Row Entry Counts
+
+**Signature:**
+
+```python
+def csr_get_row_nnz(indptr: Tensor, rows: Tensor) -> Tensor:
+```
+
+Counts the stored entries of every requested CSR row:
+
+```text
+out[i] = indptr[rows[i] + 1] - indptr[rows[i]]      # 0 <= rows[i] < num_rows
+out[i] = 0                                          # rows[i] outside the matrix
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU |
+| `rows` | Tensor | 1-D int32/int64 ids on the same device with the same dtype; may repeat, be unsorted or out of range |
+
+**Returns**: row counts with the dtype of `rows`, shape `(len(rows),)`.
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 1, 2, 7], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='npu:0')
+```
+
+**Limitations**
+
+- int32/int64 indices only; `indptr` and `rows` must share one dtype and device.
+- Ids outside the matrix (including negative ones) yield 0 instead of an error;
+  repeated and unsorted ids are evaluated per position.
+- Results are staged in UB and written back with block copies; the call is
+  asynchronous on the current NPU stream.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
+---
+
 ### gather_csr - CSR Segment Expansion
 
 **Signature:**

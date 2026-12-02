@@ -1315,6 +1315,46 @@ assert edges.shape == (2, 8)
 
 ---
 
+### csr_get_row_nnz — CSR 每行非零元个数
+
+**函数签名：**
+
+```python
+def csr_get_row_nnz(indptr: Tensor, rows: Tensor) -> Tensor:
+```
+
+按行 id 统计 CSR 每行存储的条目数（即入度/行长度）：
+
+```text
+out[i] = indptr[rows[i] + 1] - indptr[rows[i]]      # 0 <= rows[i] < num_rows
+out[i] = 0                                          # rows[i] 越界或为负
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU |
+| `rows` | Tensor | 1 维 int32/int64，与 `indptr` 同 dtype、同设备；可重复、无序、越界 |
+
+**返回值**：与 `rows` 同 dtype、形状 `(len(rows),)` 的行长度。
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 1, 2, 7], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='npu:0')
+```
+
+**限制与说明**
+
+- 仅 int32/int64 索引；`indptr` 与 `rows` 必须同 dtype、同 NPU 设备。
+- `rows` 中的越界 id（含负数）返回 0，不报错；重复与无序 id 按位置逐项计算。
+- 结果在 UB 内暂存后用块拷贝写回；调用在当前 NPU stream 上异步执行。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
+---
+
 ### gather_csr - CSR 分段展开
 
 **函数签名：**

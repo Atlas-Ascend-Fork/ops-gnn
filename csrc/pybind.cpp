@@ -39,6 +39,7 @@
 #include "csr_row_wise_per_etype_sampling_uniform/op_host/csr_row_wise_per_etype_sampling_uniform.h"
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "csr_transpose/op_host/csr_transpose.h"
+#include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "disjoint_union_coo/op_host/disjoint_union_coo.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
@@ -431,6 +432,9 @@ void BindArch22(py::module_& m)
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
+    m.def("csr_get_row_nnz", &opsgnn::CsrGetRowNnz, py::arg("indptr"), py::arg("rows"),
+          "Per-row entry counts of a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
           py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
           "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",

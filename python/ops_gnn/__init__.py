@@ -58,6 +58,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .csr_row_wise_sampling_uniform_fused import csr_row_wise_sampling_uniform_fused
     from .fps import fps
     from .gather_csr import gather_csr
+    from .csr_get_row_nnz import csr_get_row_nnz
     from .segment_mm import segment_mm
     from .gather_mm import gather_mm, gather_mm_scatter
     from .csr_transpose import csr_transpose
@@ -108,6 +109,7 @@ if _pybind.npu_arch == 'dav-2201':
         'csr_row_wise_sampling_uniform_fused',
         'fps',
         'gather_csr',
+        'csr_get_row_nnz',
         'segment_mm',
         'gather_mm',
         'gather_mm_scatter',
