@@ -138,7 +138,7 @@ ops_gnn.segment_max_csr(src, indptr, out=out)
 | dtype | Fill value (empty segment) |
 |-------|---------------------------|
 | `torch.float32` | `-3.4028235e+38` (-FLT_MAX) |
-| `torch.float16` | `-65504` (-HALF_MAX) |
+| `torch.float16` | `-inf` |
 | `torch.int32` | `-2147483648` (INT32_MIN) |
 | `torch.int16` | `-32768` (INT16_MIN) |
 
