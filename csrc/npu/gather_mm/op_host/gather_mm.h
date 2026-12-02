@@ -20,4 +20,13 @@ torch::Tensor GatherMm(const torch::Tensor& a, const torch::Tensor& b,
                        const std::optional<torch::Tensor>& idx_b,
                        const std::optional<torch::Tensor>& out);
 
+// B 3-D: C[idx_c[r], :] += A[idx_a[r], :] @ B[idx_b[r], :, :]
+// B 2-D: C[idx_c[r], :, :] += outer(A[idx_a[r], :], B[idx_b[r], :])
+torch::Tensor GatherMmScatter(const torch::Tensor& a, const torch::Tensor& b,
+                              const std::optional<torch::Tensor>& idx_a,
+                              const std::optional<torch::Tensor>& idx_b,
+                              const std::optional<torch::Tensor>& idx_c,
+                              std::optional<int64_t> num_c,
+                              const std::optional<torch::Tensor>& out);
+
 }  // namespace opsgnn

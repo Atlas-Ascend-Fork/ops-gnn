@@ -59,7 +59,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .fps import fps
     from .gather_csr import gather_csr
     from .segment_mm import segment_mm
-    from .gather_mm import gather_mm
+    from .gather_mm import gather_mm, gather_mm_scatter
     from .csr_transpose import csr_transpose
     from .index_sort import index_sort
     from .ind2ptr import ind2ptr
@@ -110,6 +110,7 @@ if _pybind.npu_arch == 'dav-2201':
         'gather_csr',
         'segment_mm',
         'gather_mm',
+        'gather_mm_scatter',
         'csr_transpose',
         'index_sort',
         'ind2ptr',

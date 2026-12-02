@@ -18,7 +18,7 @@ import time
 
 import torch
 
-from ops_gnn import gather_mm
+from ops_gnn import gather_mm, gather_mm_scatter
 
 LOGGER = logging.getLogger("gather_mm_benchmark")
 DEVICE = torch.device(f"npu:{int(os.environ.get('NPU_DEVICE_ID', '0'))}")
@@ -53,8 +53,31 @@ def bench_gather_mm(m, k, n, b_slices):
                 m, k, n, b_slices, seconds * 1e3, gflops)
 
 
+def bench_scatter_k1(m, k, n, b_slices):
+    a = _randn((m, k), 3)
+    b = _randn((b_slices, k, n), 4)
+    idx_c = torch.randint(0, max(m // 4, 1), (m,), dtype=torch.int64)
+    num_c = int(idx_c.max().item()) + 1
+    seconds = _timeit(gather_mm_scatter, a, b, None, None, idx_c.to(DEVICE), num_c)
+    LOGGER.info("scatter_k1 m=%s k=%s n=%s b_slices=%s num_c=%s %.3f ms",
+                m, k, n, b_slices, num_c, seconds * 1e3)
+
+
+def bench_scatter_k2(m, k, n, b_slices):
+    a = _randn((m, k), 5)
+    b = _randn((b_slices, n), 6)
+    idx_c = torch.randint(0, max(m // 4, 1), (m,), dtype=torch.int64)
+    num_c = int(idx_c.max().item()) + 1
+    seconds = _timeit(gather_mm_scatter, a, b, None, None, idx_c.to(DEVICE), num_c)
+    LOGGER.info("scatter_k2 m=%s k=%s n=%s b_slices=%s num_c=%s %.3f ms",
+                m, k, n, b_slices, num_c, seconds * 1e3)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     torch.npu.set_device(DEVICE)
     for shape in [(1024, 8, 8, 256), (16384, 8, 8, 1024), (65536, 8, 8, 4096)]:
         bench_gather_mm(*shape)
+    for shape in [(1024, 8, 8, 256), (16384, 8, 8, 1024)]:
+        bench_scatter_k1(*shape)
+        bench_scatter_k2(*shape)

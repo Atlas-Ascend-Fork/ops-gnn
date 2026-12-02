@@ -1520,6 +1520,61 @@ c = ops_gnn.gather_mm(a, b, idx_b=idx_b)          # [4, 6]
 - 回写 AIV 的 UB 预算为 192 KB：需容纳 `16 * align8(n) + 4 * align8(ceil(m / blocks))` 字节（`blocks = min(m, min(AIC 核数, 20))`）。m/n 组合超出预算时在 host 端直接报错，不会静默跳过回写。
 - 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
 
+### gather_mm_scatter — Gather 矩阵乘散射累加
+
+**函数签名：**
+
+```python
+def gather_mm_scatter(
+    a: Tensor,
+    b: Tensor,
+    idx_a: OptTensor = None,
+    idx_b: OptTensor = None,
+    idx_c: OptTensor = None,
+    num_c: Optional[int] = None,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+在 `gather_mm` 的基础上按 `idx_c` 散射累加，`b` 的维度选择内核：
+
+```text
+B 3-D [R, k, n]:  C[idx_c[r], :]    += A[idx_a[r], :] @ B[idx_b[r], :, :]    # C: [num_c, n]
+B 2-D [R, n]:     C[idx_c[r], :, :] += outer(A[idx_a[r], :], B[idx_b[r], :]) # C: [num_c, k, n]
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `a` | Tensor | `[m, k]`，float32，NPU |
+| `b` | Tensor | `[R, k, n]` 或 `[R, n]`，float32，与 `a` 同设备 |
+| `idx_a` / `idx_b` | OptTensor | 长度 `m` 的 int32/int64；`None` 等价 `arange(m)` |
+| `idx_c` | OptTensor | 散射目标，长度 `m`；`None` 退化为逐行写 |
+| `num_c` | int, 可选 | 输出行数，默认 `max(idx_c) + 1`（`idx_c=None` 时为 `m`） |
+| `out` | OptTensor | 预分配输出；进入内核前整块清零 |
+
+**返回值**：`[num_c, n]`（B 3-D）或 `[num_c, k, n]`（B 2-D），float32，与输入同设备。
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(4, 8, device="npu")
+b = torch.randn(3, 8, 6, device="npu")
+idx_b = torch.tensor([1, 2, 0, 1], device="npu")
+idx_c = torch.tensor([0, 1, 0, 1], device="npu")
+
+acc = ops_gnn.gather_mm_scatter(a, b, idx_b=idx_b, idx_c=idx_c)  # [2, 6]
+```
+
+**限制与说明**
+
+- 仅支持 float32；half/double 会被拒绝并给出明确错误。
+- `b` 为 3-D 时要求 `n % 8 == 0`，且 `out` 的起始地址需 32 字节对齐（带非零 storage offset 的视图会被拒绝）：原子累加写入的行首地址（`target * n` 个 float）需满足 32 字节对齐；2-D 路径无此限制。
+- 前向 only，无 autograd；索引在 host 端分组，每次调用包含一次 device→host 拷贝。
+- `m`、`k`、`n` 为 0 时直接返回清零后的输出，不启动内核。
+- 索引越界、长度不匹配、dtype 不符、`out` 形状/设备/梯度不合法都会抛出 `RuntimeError`。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
 ### scatter — Scatter 系列归约
 
 以下签名由各架构共用。A2 小节之前的参数与执行规则描述已有 arch35 实现；

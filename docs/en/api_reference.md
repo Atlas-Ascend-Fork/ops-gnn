@@ -1623,6 +1623,66 @@ c = ops_gnn.gather_mm(a, b, idx_b=idx_b)          # [4, 6]
   budget is rejected on the host instead of silently skipping the write-back.
 - Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
 
+### gather_mm_scatter — Gather Matmul with Scatter Accumulation
+
+**Signature:**
+
+```python
+def gather_mm_scatter(
+    a: Tensor,
+    b: Tensor,
+    idx_a: OptTensor = None,
+    idx_b: OptTensor = None,
+    idx_c: OptTensor = None,
+    num_c: Optional[int] = None,
+    out: OptTensor = None,
+) -> Tensor:
+```
+
+Accumulates per-row results into `idx_c` targets. The rank of `b` selects the
+kernel:
+
+```text
+B 3-D [R, k, n]:  C[idx_c[r], :]    += A[idx_a[r], :] @ B[idx_b[r], :, :]    # C: [num_c, n]
+B 2-D [R, n]:     C[idx_c[r], :, :] += outer(A[idx_a[r], :], B[idx_b[r], :]) # C: [num_c, k, n]
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `a` | Tensor | `[m, k]`, float32, NPU |
+| `b` | Tensor | `[R, k, n]` or `[R, n]`, float32, same device |
+| `idx_a` / `idx_b` | OptTensor | Length-`m` int32/int64; `None` means `arange(m)` |
+| `idx_c` | OptTensor | Scatter targets, length `m`; `None` degrades to row-wise writes |
+| `num_c` | int, optional | Output rows; defaults to `max(idx_c) + 1` (`m` when None) |
+| `out` | OptTensor | Pre-allocated output; zeroed before accumulation |
+
+**Returns**: `[num_c, n]` (3-D `b`) or `[num_c, k, n]` (2-D `b`), float32, on
+the input device.
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(4, 8, device="npu")
+b = torch.randn(3, 8, 6, device="npu")
+idx_b = torch.tensor([1, 2, 0, 1], device="npu")
+idx_c = torch.tensor([0, 1, 0, 1], device="npu")
+
+acc = ops_gnn.gather_mm_scatter(a, b, idx_b=idx_b, idx_c=idx_c)  # [2, 6]
+```
+
+**Limitations**
+
+- float32 only; half/double are rejected with an explicit error.
+- With 3-D `b`, `n % 8 == 0` is required and `out` must be 32-byte aligned
+  (contiguous views with a non-zero storage offset are rejected): atomic
+  write-back starts each row at `target * n` floats, which is 32-byte aligned
+  only for multiples of 8. The 2-D path has no such restriction.
+- Forward only, no autograd; indices are grouped on the host (one D2H copy).
+- `m`, `k`, or `n` equal to 0 returns the zeroed output without launching.
+- Invalid indices, dtypes, or `out` tensors raise `RuntimeError`.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
 ### scatter — Scatter Reductions
 
 The signatures below are shared across architectures. The argument and execution

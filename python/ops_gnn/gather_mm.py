@@ -6,7 +6,7 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 
-"""Gather-and-matmul operator (GatherMM) on Ascend NPU."""
+"""Gather-and-matmul operators (GatherMM / GatherMMScatter) on Ascend NPU."""
 from typing import Optional
 
 import torch
@@ -46,3 +46,25 @@ def gather_mm(a: torch.Tensor, b: torch.Tensor,
     ``idx_b`` grouping, so each call performs one device-to-host copy.
     """
     return _pybind.gather_mm(a, b, idx_a, idx_b, out)
+
+
+def gather_mm_scatter(a: torch.Tensor, b: torch.Tensor,
+                      idx_a: Optional[torch.Tensor] = None,
+                      idx_b: Optional[torch.Tensor] = None,
+                      idx_c: Optional[torch.Tensor] = None,
+                      num_c: Optional[int] = None,
+                      out: Optional[torch.Tensor] = None) -> torch.Tensor:
+    """Scatter-accumulate gathered matmuls.
+
+    ``b`` rank selects the kernel:
+
+    * 3-D ``(R, k, n)``: ``C[idx_c[r], :] += A[idx_a[r], :] @ B[idx_b[r], :, :]``
+      with output shape ``(num_c, n)``.
+    * 2-D ``(R, n)``: ``C[idx_c[r], :, :] += outer(A[idx_a[r], :], B[idx_b[r], :])``
+      with output shape ``(num_c, k, n)``.
+
+    ``idx_c`` defaults to ``arange(m)``, which degrades to row-wise writes. The
+    output is zeroed before accumulation and ``num_c`` defaults to
+    ``max(idx_c) + 1`` (or ``m`` when ``idx_c`` is None).
+    """
+    return _pybind.gather_mm_scatter(a, b, idx_a, idx_b, idx_c, num_c, out)

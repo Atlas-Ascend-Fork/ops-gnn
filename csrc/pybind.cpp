@@ -440,6 +440,12 @@ void BindArch22(py::module_& m)
           py::arg("out") = py::none(),
           "GatherMM: C[r] = A[idx_a[r]] @ B[idx_b[r]] on Ascend NPU",
           py::call_guard<py::gil_scoped_release>());
+    m.def("gather_mm_scatter", &opsgnn::GatherMmScatter, py::arg("a"),
+          py::arg("b"), py::arg("idx_a") = py::none(),
+          py::arg("idx_b") = py::none(), py::arg("idx_c") = py::none(),
+          py::arg("num_c") = py::none(), py::arg("out") = py::none(),
+          "GatherMMScatter: scatter-accumulate gathered matmuls on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     BindScatterA2(m);
     BindSegmentCoo(m);
     BindSegmentLogSumExp(m);
