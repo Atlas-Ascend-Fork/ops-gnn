@@ -345,6 +345,57 @@ so `src.size(0)` must not exceed `2**31 - 1`.
 When `indptr[0] > 0`, leading rows belong to no segment and are ignored. This
 operator requires `indptr[-1] == src.size(0)` and does not accept trailing rows
 outside the segments, which is stricter than `segment_csr`.
+
+---
+
+### segment_mm_backward_b — Segmented Right-Operand Gradient
+
+Splits the rows of `a` and `d_c` into the same consecutive segments given by
+`seglen_a`, forms one `a_seg^T @ d_c_seg` product per segment, and stacks the R
+results:
+
+```text
+dB[r] = a[off:off+L]^T @ d_c[off:off+L]        # dB[r] is [n, m]
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `a` | Tensor | `[N, n]`, float32, NPU |
+| `d_c` | Tensor | `[N, m]`, float32, same device; `d_c.shape[0]` must equal `a.shape[0]` |
+| `seglen_a` | Tensor | Length-`R` int32/int64 segment lengths, non-negative, summing to `N`; CPU or the same NPU |
+| `out` | OptTensor | Pre-allocated `[R, n, m]`; must not alias an input |
+
+**Returns**: `[R, n, m]`, float32, on the input device.
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(18, 8, device="npu")
+d_c = torch.randn(18, 6, device="npu")
+seglen = torch.tensor([10, 5, 0, 3], dtype=torch.int64)
+
+db = ops_gnn.segment_mm_backward_b(a, d_c, seglen)          # [4, 8, 6]
+```
+
+**Limitations**
+
+- float32 only; half/double are rejected with an explicit error.
+- Forward only, no autograd. Segment lengths are read on the host, so each call
+  performs at most one device-to-host copy.
+- Zero-length segments produce zeros; `N == 0` returns an all-zero result
+  without launching a kernel.
+- Rank, dtype, device, the shared row count, `sum(seglen_a)`, non-negative
+  lengths, `n/m ≤ 65535` and the `out` shape/device/contiguity/gradient/aliasing
+  rules are validated. The segment-length checks also apply to degenerate shapes:
+  `N == 0`, `n == 0` and `m == 0` do not bypass them.
+- Inputs that require gradients are rejected (autograd is not supported, matching
+  the spmm family).
+- When the segment count is far above the Cube core count the per-segment host
+  launch dominates (about 6 µs per segment measured); batch such calls into fewer
+  invocations if that matters.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
 ### scatter_softmax — Grouped Softmax
 
 Computes a grouped softmax along `dim` on Ascend A2/A3 (arch22) and Ascend

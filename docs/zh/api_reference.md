@@ -328,6 +328,48 @@ segment_logsumexp(src, indptr, out=None)  # Tensor
 
 `indptr[0] > 0` 时前导行不属于任何段，会被忽略；本算子要求
 `indptr[-1] == src.size(0)`，不接受段外的尾部行（比 `segment_csr` 更严格）。
+
+---
+
+### segment_mm_backward_b — 分段矩阵乘的右操作数梯度
+
+按 `seglen_a` 把 `a` 与 `d_c` 的行切成相同的连续段，每段计算
+`a_seg^T @ d_c_seg`，再把 R 个结果堆叠成三维输出：
+
+```text
+dB[r] = a[off:off+L]^T @ d_c[off:off+L]        # dB[r] 为 [n, m]
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `a` | Tensor | `[N, n]`，float32，NPU |
+| `d_c` | Tensor | `[N, m]`，float32，与 `a` 同设备；`d_c.shape[0]` 必须等于 `a.shape[0]` |
+| `seglen_a` | Tensor | 长度 `R` 的 int32/int64，非负，元素和为 `N`；可在 CPU 或同一 NPU |
+| `out` | OptTensor | 预分配输出 `[R, n, m]`；不得与输入共享存储 |
+
+**返回值**：`[R, n, m]`，float32，与输入同设备。
+
+```python
+import torch
+import ops_gnn
+
+a = torch.randn(18, 8, device="npu")
+d_c = torch.randn(18, 6, device="npu")
+seglen = torch.tensor([10, 5, 0, 3], dtype=torch.int64)
+
+db = ops_gnn.segment_mm_backward_b(a, d_c, seglen)          # [4, 8, 6]
+```
+
+**限制与说明**
+
+- 仅支持 float32；half/double 会被拒绝并给出明确错误。
+- 前向 only，无 autograd。段长度在 host 端读取，因此每次调用最多包含一次 device→host 拷贝。
+- 空段（长度为 0）输出全零，`N == 0` 时直接返回全零输出，均不启动内核。
+- 校验 rank、dtype、设备、两输入行数一致、`sum(seglen_a)`、非负长度、`n/m ≤ 65535`，以及 `out` 的形状/设备/连续/无梯度/不别名。段长校验对零维输入同样生效（`N == 0`、`n == 0`、`m == 0` 不会绕过）。
+- 输入带 `requires_grad` 时直接报错（不支持 autograd，与 spmm 系列一致）。
+- 段数远大于 Cube 核数时，逐段 host 发射开销会占主导（实测约 6 µs/段）；段数很大的场景建议合并为更少的调用。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
 ### scatter_softmax — 分组 softmax
 
 在 Ascend A2/A3（arch22）与 Ascend 950（arch35）上按 `index` 分组计算

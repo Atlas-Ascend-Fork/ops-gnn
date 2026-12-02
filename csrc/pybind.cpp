@@ -51,6 +51,7 @@
 #include "spmm_sum/op_host/spmm_sum.h"
 #include "spspmm/op_host/spspmm.h"
 #include "unified_spmm/op_host/unified_spmm.h"
+#include "segment_mm_backward_b/op_host/segment_mm_backward_b.h"
 #else
 #include "gather_coo/op_host/gather_coo.h"
 #include "grid_cluster/op_host/grid_cluster.h"
@@ -452,6 +453,10 @@ void BindArch22(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
     BindScatterA2(m);
     BindSegmentCoo(m);
+    m.def("segment_mm_backward_b", &opsgnn::SegmentMmBackwardB, py::arg("a"),
+          py::arg("d_c"), py::arg("seglen_a"), py::arg("out") = py::none(),
+          "Segmented right-operand gradient: dB[r] = a block^T @ d_c block on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     BindSegmentLogSumExp(m);
     BindSegmentCooValue(m);
     m.def("ind2ptr", &opsgnn::ind2ptr, py::arg("ind"), py::arg("M"),

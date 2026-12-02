@@ -77,6 +77,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .segment_reduce import segment_reduce
     from .bspmm import bspmm
     from .binary_elewise import binary_elewise_l
+    from .segment_mm_backward_b import segment_mm_backward_b
     from .segment_coo import (
         segment_coo, segment_sum_coo, segment_add_coo,
         segment_mean_coo, segment_min_coo, segment_max_coo,
@@ -125,6 +126,7 @@ if _pybind.npu_arch == 'dav-2201':
         'spspmm',
         'bspmm',
         'binary_elewise_l',
+        'segment_mm_backward_b',
         'sddmm_csr',
         'coo_has_duplicate',
         'disjoint_union_coo',

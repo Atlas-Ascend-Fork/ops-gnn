@@ -194,6 +194,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `segment_csr` / `segment_*_csr` | int64 CSR 分段归约算子族（sum/add/mean/min/max） | NPU（A2/A3、950） | [segment_csr — int64 CSR 分段归约算子族](docs/zh/api_reference.md#segment_csr--int64-csr-分段归约算子族) |
 | `segment_coo` / `segment_*_coo` | 排序 COO 分段归约算子族（sum/add/mean/min/max） | NPU（A2/A3、950） | [segment_coo — 排序 COO 分段归约](docs/zh/api_reference.md#segment_coo--排序-coo-分段归约) |
 | `segment_logsumexp` | CSR 格式的分段 logsumexp（数值稳定） | NPU（A2/A3、950） | [segment_logsumexp — CSR 分段 logsumexp](docs/zh/api_reference.md#segment_logsumexp--csr-分段-logsumexp) |
+| `segment_mm_backward_b` | 分段矩阵乘的右操作数梯度：逐段堆叠 `a_seg^T @ d_c_seg` | NPU（A2/A3，arch22） | [segment_mm_backward_b — 分段矩阵乘的右操作数梯度](docs/zh/api_reference.md#segment_mm_backward_b--分段矩阵乘的右操作数梯度) |
 | `scatter_softmax` | 按 index 分组的分组 softmax（torch_scatter 兼容，可求导） | NPU（A2/A3、950） | [scatter_softmax — 分组 softmax](docs/zh/api_reference.md#scatter_softmax--分组-softmax) |
 | `scatter_log_softmax` | 按 index 分组的分组 log-softmax（torch_scatter 兼容，可求导） | NPU（A2/A3、950） | [scatter_log_softmax — 分组 log-softmax](docs/zh/api_reference.md#scatter_log_softmax--分组-log-softmax) |
 | `scatter_logsumexp` | 按 index 分组约简 log-sum-exp（torch_scatter 兼容，可求导） | NPU（A2/A3、950） | [scatter_logsumexp — 分组 log-sum-exp](docs/zh/api_reference.md#scatter_logsumexp--分组-log-sum-exp) |
