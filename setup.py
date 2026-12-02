@@ -10,13 +10,16 @@ See LICENSE in the root of the software repository for the full text of the Lice
 import os
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 from setuptools import Distribution, find_packages, setup
 from setuptools.command.build_py import build_py
 from setuptools.command.develop import develop
 from setuptools.command.editable_wheel import editable_wheel
 
-__version__ = '0.1.0'
+PACKAGE_VERSION = os.getenv('OPSGNN_BUILD_VERSION') or (
+    '0.1.0.dev' + datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d%H%M%S')
+)
 URL = 'https://gitcode.com/cann/ops-gnn'
 
 BUILD_DOCS = os.getenv('BUILD_DOCS', '0') == '1'
@@ -270,10 +273,10 @@ class BinaryDistribution(Distribution):
 
 setup(
     name='ops-gnn',
-    version=__version__,
+    version=PACKAGE_VERSION,
     license='CANN Open Software License Agreement Version 2.0',
     url=URL,
-    download_url=f'{URL}/archive/{__version__}.tar.gz',
+    download_url=f'{URL}/archive/{PACKAGE_VERSION}.tar.gz',
     python_requires='>=3.9',
     ext_modules=[],
     distclass=BinaryDistribution,

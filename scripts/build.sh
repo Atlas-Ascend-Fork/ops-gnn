@@ -303,6 +303,10 @@ build_python() {
 
     cd "$PROJECT_ROOT"
 
+    PACKAGE_VERSION=$(BUILD_DOCS=1 "$PYTHON_CMD" setup.py --version)
+    export OPSGNN_BUILD_VERSION="$PACKAGE_VERSION"
+    log_info "Python 包版本: $PACKAGE_VERSION"
+
     # 开发模式安装同时编译原生库并保存可分发的 wheel 包。
     log_info "安装 Python 包到开发模式 (构建类型: $BUILD_TYPE)..."
     export OPSGNN_CMAKE_BUILD_TYPE="$BUILD_TYPE"
@@ -318,7 +322,7 @@ build_python() {
     fi
 
     # 显示 wheel 包位置
-    WHL_FILE=$(find "$PROJECT_ROOT/output/whl" -name "ops_gnn-0.1.0-*.whl" 2>/dev/null | head -n1)
+    WHL_FILE=$(find "$PROJECT_ROOT/output/whl" -name "ops_gnn-${PACKAGE_VERSION}-*.whl" 2>/dev/null | head -n1)
     if [ -n "$WHL_FILE" ]; then
         log_info "wheel 包生成成功: $WHL_FILE"
     else

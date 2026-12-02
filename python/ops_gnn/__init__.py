@@ -9,6 +9,7 @@ See LICENSE in the root of the software repository for the full text of the Lice
 """
 
 import importlib.util
+from importlib.metadata import PackageNotFoundError, version as _distribution_version
 import os
 import sys
 
@@ -17,7 +18,10 @@ import torch
 from ._device import select_target
 from .typing import Tensor, OptTensor
 
-__version__ = '0.1.0'
+try:
+    __version__ = _distribution_version('ops-gnn')
+except PackageNotFoundError:
+    __version__ = '0.1.0'
 
 try:
     import torch_npu

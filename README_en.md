@@ -85,6 +85,11 @@ cd ..
 
 ### Build Outputs and Target Devices
 
+Running `bash scripts/build.sh python` automatically generates a version in the
+format `0.1.0.dev<YYYYMMDDHHMMSS in Beijing time>`. Set `OPSGNN_BUILD_VERSION`
+to specify a version explicitly. The wheel filename, package metadata, and
+installed `ops_gnn.__version__` use the same version, so uploads require no renaming.
+
 All three methods save distributable wheels to `output/whl/`. Methods 1 and 2 also install in
 development mode; Method 3 packages the wheel after building shared libraries.
 The wheel has a device-neutral version.

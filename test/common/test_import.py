@@ -38,8 +38,10 @@ def test_import():
 
 def test_version():
     """测试版本号"""
+    from importlib.metadata import version
+
     import ops_gnn
-    assert ops_gnn.__version__ == '0.1.0'
+    assert ops_gnn.__version__ == version('ops-gnn')
 
 
 def test_arch22_type_exports():
@@ -76,9 +78,12 @@ def test_arch22_index_optional_dependency():
         return
     source = r'''
 import importlib.abc
+import os
 import sys
 import torch
 import torch_npu
+
+torch.npu.set_device(int(os.getenv('NPU_DEVICE_ID', '0')))
 
 if sys.argv[1] == 'absent':
     class BlockSparse(importlib.abc.MetaPathFinder):

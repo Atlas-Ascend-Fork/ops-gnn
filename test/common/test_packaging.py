@@ -27,7 +27,7 @@ KERNEL_LABELS = {"A2": "A2-A3", "A3": "A2-A3", "A2-A3": "A2-A3", "950": "950"}
 BUILD_ENVIRONMENT = (
     "BUILD_DOCS", "NPU_ARCH", "TARGET_NPU_ARCH", "CANN_TARGET", "NPU_SMI_BIN",
     "OPSGNN_PREBUILT_DIR", "OPSGNN_PREBUILT_ROOT", "OPSGNN_SOURCE_ROOT",
-    "OPSGNN_CMAKE_BUILD_TYPE", "OPSGNN_BUILD_EXPERIMENTAL",
+    "OPSGNN_CMAKE_BUILD_TYPE", "OPSGNN_BUILD_VERSION", "OPSGNN_BUILD_EXPERIMENTAL",
 )
 
 
@@ -196,7 +196,7 @@ class TestPackaging(unittest.TestCase):
             with self.subTest(environment=environment):
                 module, metadata, _ = self.load_setup(environment)
                 self.assertEqual(module.BUILD_TARGETS, expected)
-                self.assertEqual(metadata["version"], module.__version__)
+                self.assertEqual(metadata["version"], module.PACKAGE_VERSION)
                 self.assertNotIn("+", metadata["version"])
 
     def test_invalid_or_conflicting_targets_fail(self):
@@ -313,7 +313,18 @@ class TestPackaging(unittest.TestCase):
                 module, metadata, directory = self.load_setup(environment)
                 self.write_wheel_fixture(directory)
                 artifact = self.build_wheel(module, metadata, directory)
-                self.assert_wheel_contents(artifact, module.__version__, labels)
+                self.assert_wheel_contents(artifact, module.PACKAGE_VERSION, labels)
+
+    def test_nightly_wheel_version_matches_metadata(self):
+        version = "0.1.0.dev20261201203045"
+        module, metadata, directory = self.load_setup({"OPSGNN_BUILD_VERSION": version})
+        self.write_wheel_fixture(directory)
+        artifact = self.build_wheel(module, metadata, directory)
+        self.assert_wheel_contents(artifact, version, ("A2-A3", "950"))
+        self.assertEqual(module.PACKAGE_VERSION, version)
+
+        _, metadata, _ = self.load_setup()
+        self.assertRegex(metadata["version"], r"^0\.1\.0\.dev[0-9]{14}$")
 
     def test_experimental_manifests_only_use_selected_targets(self):
         module, _, directory = self.load_setup({"CANN_TARGET": "950"})
