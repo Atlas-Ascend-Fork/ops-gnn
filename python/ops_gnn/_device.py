@@ -18,7 +18,7 @@ def select_target():
         if override not in ("a2", "a3", "950"):
             raise ValueError("CANN_TARGET must be a2, a3, or 950")
         return "950" if override == "950" else "A2-A3"
-    npu_smi = shutil.which(os.getenv("NPU_SMI_BIN", "npu-smi"))
+    npu_smi = shutil.which(os.getenv("NPU_SMI_BIN") or "npu-smi")
     if not npu_smi:
         raise RuntimeError("npu-smi is unavailable; set CANN_TARGET=a2/a3/950")
     try:

@@ -41,6 +41,20 @@ class TestDeviceSelection(unittest.TestCase):
                     self.assertEqual(self.selector.select_target(), expected)
                 which.assert_not_called()
 
+    def test_empty_device_tool_override_uses_default(self):
+        for override in (None, ""):
+            with self.subTest(override=override):
+                if override is None:
+                    os.environ.pop("NPU_SMI_BIN", None)
+                else:
+                    os.environ["NPU_SMI_BIN"] = override
+                which = Mock(return_value="/mock/npu-smi")
+                run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout="Ascend 910B"))
+                with patch.object(self.selector.shutil, "which", which), \
+                        patch.object(self.selector.subprocess, "run", run):
+                    self.assertEqual(self.selector.select_target(), "A2-A3")
+                which.assert_called_once_with("npu-smi")
+
     def test_detect_local_device(self):
         cases = [
             ("Ascend 910B", "A2-A3"), ("ASCEND 910b", "A2-A3"),
