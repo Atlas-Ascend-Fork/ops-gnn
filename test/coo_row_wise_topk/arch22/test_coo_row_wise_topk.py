@@ -107,3 +107,11 @@ def test_bad_weight_length(ops):
     rows = torch.tensor([0], dtype=torch.int32)
     with pytest.raises((ValueError, RuntimeError)):
         coo_op(row.npu(), col.npu(), rows.npu(), 2, weight[:-1].npu())
+
+
+@pytest.mark.parametrize("weight", [None, [1.0]])
+def test_non_tensor_weight(ops, weight):
+    coo_op, _ = ops
+    ids = torch.tensor([0], dtype=torch.int32).npu()
+    with pytest.raises(TypeError, match="weight must be a Tensor"):
+        coo_op(ids, ids, ids, 1, weight)

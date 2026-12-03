@@ -82,14 +82,14 @@ def coo_row_wise_topk(
     _check_id("row", row)
     _check_id("col", col)
     _check_id("rows", rows)
+    if not isinstance(weight, torch.Tensor):
+        raise TypeError("coo_row_wise_topk: weight must be a Tensor")
     if row.dtype != col.dtype or row.dtype != rows.dtype:
         raise ValueError("coo_row_wise_topk: row/col/rows dtypes must match")
     if row.device != col.device or row.device != rows.device or row.device != weight.device:
         raise ValueError("coo_row_wise_topk: inputs must share one NPU device")
     if row.numel() != col.numel():
         raise ValueError("coo_row_wise_topk: row and col must have equal length")
-    if not isinstance(weight, torch.Tensor):
-        raise TypeError("coo_row_wise_topk: weight must be a Tensor")
     if weight.numel() < row.numel():
         raise ValueError("coo_row_wise_topk: weight must have at least one entry per edge")
     if isinstance(k, bool) or not isinstance(k, int):
