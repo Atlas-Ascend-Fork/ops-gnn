@@ -2145,6 +2145,69 @@ y = bspmm(ptr, idx, node_features, rhs=edge_features,
 # y: [M, 2, 3, 4]
 ```
 
+### spmm_csr_hetero — Heterogeneous CSR Aggregation
+
+```python
+ops_gnn.spmm_csr_hetero(
+    indptr, indices, x=None, *, rel_ptr, dst_ptr, node_ptr, rel_src_type,
+    op="copy_lhs", reduce="sum", out=None, rhs=None, empty_value=None
+) -> Tensor
+
+ops_gnn.spmm_csr_hetero_list(
+    indptr_list, indices_list, x_list, src_types, dst_types,
+    op="copy_lhs", reduce="sum"
+) -> list[Tensor]
+```
+
+Aggregates every relation of a heterogeneous graph in one device launch, with
+the semantics of DGL's `SpMMCsrHetero`. Relations are concatenated edge-type
+major: `indptr` holds the per-relation CSR pointers (`dst_cnt_r + 1` entries per
+relation) and `indices` holds source ids **local to the relation's source node
+type**. The kernel adds `node_ptr[rel_src_type[r]]` when it reads a source row,
+so the caller never shifts the ids by hand.
+
+- `indptr` / `indices` / `rel_ptr` / `dst_ptr` / `node_ptr` / `rel_src_type`:
+  one-dimensional `int32` or `int64` tensors on the same NPU sharing one dtype.
+- `rel_ptr`: `R + 1` non-decreasing boundaries, the start of relation `r`
+  inside `indices` (its global edge window); `rel_ptr[0] == 0` and
+  `rel_ptr[-1] == indices.numel()`.
+- `dst_ptr`: `R + 1` non-decreasing boundaries, relation `r` writes
+  `out[dst_ptr[r]:dst_ptr[r + 1]]` and `dst_ptr[-1]` is the output row count;
+  the CSR pointer block of relation `r` is
+  `indptr[dst_ptr[r] + r : dst_ptr[r + 1] + r]` (`dst_cnt_r + 1` local offsets
+  that restart at zero).
+- `node_ptr`: `T + 1` non-decreasing boundaries with `node_ptr[-1] == x.size(0)`;
+  a single node type can pass `[0, x.size(0)]`.
+- `rel_src_type`: `R` source node type ids in `[0, T)`.
+- `x` / `rhs` / `op` / `reduce` / `out` / `empty_value`: the same contract as
+  `spmm`. `copy_lhs` reads `x`, `copy_rhs` takes the edge features through
+  `rhs`, and a binary message uses both.
+
+Every relation's pointer block is **local**: `indptr[dst_ptr[r] + r] == 0`, its
+last entry equals the relation's edge count and the block is non-decreasing;
+`indices` owns the edge window `[rel_ptr[r], rel_ptr[r + 1])`. A relation without
+destination rows launches no work; a row without edges writes
+`empty_value` for `max`/`min` (zero by default) or zero. A2/A3 (arch22) and
+Ascend 950 (arch35) each have a segmented aggregation kernel that covers every
+relation in one launch instead of calling `spmm` once per relation.
+
+```python
+from ops_gnn import spmm_csr_hetero
+
+out = spmm_csr_hetero(
+    indptr, indices, node_features,
+    rel_ptr=rel_ptr, dst_ptr=dst_ptr, node_ptr=node_ptr,
+    rel_src_type=rel_src_type, op="copy_lhs", reduce="sum")
+# out[dst_ptr[r]:dst_ptr[r + 1]] is the result of relation r
+```
+
+`spmm_csr_hetero_list` is a thin Python wrapper: it takes the per-relation
+`indptr_list`/`indices_list` and the per-node-type `x_list` (per-relation edge
+features for `copy_rhs`), concatenates the metadata, calls `spmm_csr_hetero`
+once and splits the output back per relation. The output follows the relation
+order, so `dst_types` is only checked for its length. Binary messages need both
+node and edge features and should use `spmm_csr_hetero` directly.
+
 ### sddmm_csr — Generalized CSR SDDMM
 
 ```python

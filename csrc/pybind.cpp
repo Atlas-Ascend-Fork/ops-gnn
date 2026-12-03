@@ -26,6 +26,7 @@
 #include "segment_csr/op_host/segment_csr.h"
 #include "segment_logsumexp/op_host/segment_logsumexp.h"
 #include "scatter/op_host/scatter.h"
+#include "spmm_csr_hetero/op_host/spmm_csr_hetero.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -111,6 +112,21 @@ struct ExternalSpmmProofBoundary {
     ops_gnn::sparse::SpmmExternalWriteScope writeScope;
 #endif
 };
+
+// Heterogeneous CSR SpMM is compiled on both architectures from one Host file
+// and one shared contract, so it is bound once for both entry points.
+void BindSpmmCsrHetero(py::module_& m)
+{
+    m.def("spmm_csr_hetero", &opsgnn::SpmmCsrHetero, py::arg("indptr"),
+          py::arg("indices"), py::arg("x") = py::none(), py::arg("rel_ptr"),
+          py::arg("dst_ptr"), py::arg("node_ptr"), py::arg("rel_src_type"),
+          py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
+          py::arg("out") = py::none(), py::arg("rhs") = py::none(),
+          py::arg("empty_value") = py::none(),
+          "Segmented heterogeneous CSR SpMM on Ascend NPU",
+          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary,
+                         ExternalSpmmProofBoundary>());
+}
 
 void BindSegmentCoo(py::module_& m)
 {
@@ -446,6 +462,18 @@ void BindCsrOps(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// Sampling, top-k and coalescing share the CSR metadata path, so they are
+// registered as one group in both entry points.
+void BindSamplingFamily(py::module_& m)
+{
+    BindCsrRowWiseSampling(m);
+    BindCsrRowWiseSamplingBiased(m);
+    BindCsrRowWiseTopk(m);
+    BindPerEtypeUniformSampling(m);
+    BindCoalesce(m);
+    BindCooHasDuplicate(m);
+}
+
 void BindArch22(py::module_& m)
 {
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
@@ -485,12 +513,8 @@ void BindArch22(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
     BindArch22Sampling(m);
     BindArch22SpmmFamily(m);
-    BindCsrRowWiseSampling(m);
-    BindCsrRowWiseSamplingBiased(m);
-    BindCsrRowWiseTopk(m);
-    BindPerEtypeUniformSampling(m);
-    BindCoalesce(m);
-    BindCooHasDuplicate(m);
+    BindSpmmCsrHetero(m);
+    BindSamplingFamily(m);
     RegisterSpadd(m);
     RegisterSpspmm(m);
     RegisterFps(m);
@@ -609,6 +633,7 @@ void BindArch35(py::module_& m)
           py::arg("end") = py::none(), "Regular grid clustering on NPU");
     BindTorchSparseSpmm(m);
     BindArch35Spmm(m);
+    BindSpmmCsrHetero(m);
     RegisterSpadd(m);
     RegisterSpspmm(m);
     BindCoalesce(m);

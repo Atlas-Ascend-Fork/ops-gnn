@@ -217,6 +217,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `scatter` / `scatter_*` | torch_scatter-compatible indexed reductions | NPU / CPU fallback for float64 and int64 | [scatter — Scatter Reductions](docs/en/api_reference.md#scatter--scatter-reductions) |
 | `spmm` | CSR copy/binary messages with sum/max/min/mean aggregation | NPU (A2/A3 arch22; 950 arch35) | [spmm — Rank-1 and Rank-2 CSR Aggregation](docs/en/api_reference.md#spmm--general-csr-aggregation) |
 | `bspmm` | Rank-3-and-higher CSR copy/binary message aggregation | NPU (A2/A3 arch22; 950 arch35) | [bspmm — Higher-Rank CSR Aggregation](docs/en/api_reference.md#bspmm--general-batched-csr-aggregation) |
+| `spmm_csr_hetero` | Segmented heterogeneous CSR aggregation in one launch | NPU (A2/A3 arch22; 950 arch35) | [spmm_csr_hetero — Heterogeneous CSR Aggregation](docs/en/api_reference.md#spmm_csr_hetero--heterogeneous-csr-aggregation) |
 | `sddmm_csr` | Generalized CSR SDDMM | NPU (A2/A3, arch22) | [sddmm_csr — Generalized CSR SDDMM](docs/en/api_reference.md#sddmm_csr--generalized-csr-sddmm) |
 | `coo_row_wise_topk` | COO row-wise top-k selection (assembler) | NPU (A2/A3, arch22) | [coo_row_wise_topk — COO Row-wise Top-k Selection](docs/en/api_reference.md#coo_row_wise_topk--coo-row-wise-top-k-selection) |
 | `coo_row_wise_sampling_uniform` | Uniform COO row sampling (assembler) | NPU (A2/A3, arch22) | [coo_row_wise_sampling_uniform — Uniform COO Row Sampling](docs/en/api_reference.md#coo_row_wise_sampling_uniform--uniform-coo-row-sampling) |

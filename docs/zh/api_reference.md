@@ -1977,6 +1977,61 @@ y = bspmm(ptr, idx, node_features, rhs=edge_features,
 ```
 
 
+### spmm_csr_hetero — 异构 CSR 分段聚合
+
+```python
+ops_gnn.spmm_csr_hetero(
+    indptr, indices, x=None, *, rel_ptr, dst_ptr, node_ptr, rel_src_type,
+    op="copy_lhs", reduce="sum", out=None, rhs=None, empty_value=None
+) -> Tensor
+
+ops_gnn.spmm_csr_hetero_list(
+    indptr_list, indices_list, x_list, src_types, dst_types,
+    op="copy_lhs", reduce="sum"
+) -> list[Tensor]
+```
+
+一次设备调用聚合异构图的全部关系，语义与 DGL 的 `SpMMCsrHetero` 一致。关系按
+边类型顺序拼接：`indptr` 存放每条关系的 CSR 指针（每条关系 `dst_cnt_r + 1` 个），
+`indices` 存放**关系源节点类型内部**的局部 id；内核读取源行时自动加上
+`node_ptr[rel_src_type[r]]`，调用方无需手工平移。
+
+- `indptr` / `indices` / `rel_ptr` / `dst_ptr` / `node_ptr` / `rel_src_type`：
+  同一 NPU 上的一维 `int32` 或 `int64` Tensor，六者 dtype 必须一致。
+- `rel_ptr`：`R + 1` 个非降边界，第 `r` 条关系在 `indices` 中的起始下标（即全局
+  边号区间）；`rel_ptr[0] == 0`，`rel_ptr[-1] == indices.numel()`。
+- `dst_ptr`：`R + 1` 个非降边界，关系 `r` 的输出是 `out[dst_ptr[r]:dst_ptr[r+1]]`，
+  `dst_ptr[-1]` 为输出总行数；关系 `r` 的 CSR 指针块位于
+  `indptr[dst_ptr[r] + r : dst_ptr[r+1] + r]`（每段 `dst_cnt_r + 1` 项，块内从 0 开始）。
+- `node_ptr`：`T + 1` 个非降边界，`node_ptr[-1] == x.size(0)`；单节点类型时可传
+  `[0, x.size(0)]`。
+- `rel_src_type`：长度 `R`，取值 `[0, T)`，表示该关系的源节点类型。
+- `x` / `rhs` / `op` / `reduce` / `out` / `empty_value`：与 `spmm` 相同。
+  `copy_lhs` 使用 `x`，`copy_rhs` 通过 `rhs` 传入边特征，二元消息同时使用两者。
+
+每条关系的 CSR 指针块是**局部**的：`indptr[dst_ptr[r] + r] == 0`，块尾等于该关系的
+边数，块内单调不减；`indices` 的边窗口为 `[rel_ptr[r], rel_ptr[r+1])`。空关系（目标行数
+为 0）不产生计算，空行按
+`empty_value`（`max`/`min`，默认 0）或 0 写出。A2/A3（arch22）与 950（arch35）
+各自有分段聚合内核，一次 launch 覆盖全部关系，不按关系循环调用 `spmm`。
+
+```python
+from ops_gnn import spmm_csr_hetero
+
+out = spmm_csr_hetero(
+    indptr, indices, node_features,
+    rel_ptr=rel_ptr, dst_ptr=dst_ptr, node_ptr=node_ptr,
+    rel_src_type=rel_src_type, op="copy_lhs", reduce="sum")
+# out[dst_ptr[r]:dst_ptr[r + 1]] 是关系 r 的聚合结果
+```
+
+`spmm_csr_hetero_list` 是 Python 侧的薄封装：接收按关系的 `indptr_list`、
+`indices_list` 与按节点类型的 `x_list`（`copy_rhs` 时为按关系的边特征），
+自动拼接元数据并调用一次 `spmm_csr_hetero`，最后按关系切分输出。输出顺序跟随
+关系顺序，因此 `dst_types` 只做长度校验。二元消息需要同时给出节点特征与边特征，
+请直接使用 `spmm_csr_hetero`。
+
+
 ### sddmm_csr — CSR 广义 SDDMM
 
 ```python

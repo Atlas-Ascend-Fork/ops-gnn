@@ -94,6 +94,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .edge_softmax import edge_softmax, edge_softmax_backward
     from .sddmm_csr import sddmm_csr
     from .spmm import spmm
+    from .spmm_csr_hetero import spmm_csr_hetero, spmm_csr_hetero_list
     from .coo_has_duplicate import coo_has_duplicate
     from .spadd import spadd
     from .spspmm import spspmm
@@ -124,6 +125,8 @@ if _pybind.npu_arch == 'dav-2201':
         'native_available', 'scatter', 'scatter_sum', 'scatter_add',
         'scatter_mul', 'scatter_mean', 'scatter_min', 'scatter_max',
         'spmm',
+        'spmm_csr_hetero',
+        'spmm_csr_hetero_list',
         'spadd',
         'spspmm',
         'bspmm',
@@ -171,6 +174,7 @@ else:
     from .fps import fps
     from .bspmm import bspmm
     from .spmm import spmm
+    from .spmm_csr_hetero import spmm_csr_hetero, spmm_csr_hetero_list
     from .graclus_cluster import graclus_cluster
     from .gather_coo import gather_coo
     from .grid_cluster import grid_cluster
@@ -206,6 +210,8 @@ else:
         'torch_sparse_random_walk',
         'torch_sparse_random_walk_with_rand',
         'spmm',
+        'spmm_csr_hetero',
+        'spmm_csr_hetero_list',
         'bspmm',
         'gather_csr',
         'csr_transpose',
