@@ -24,6 +24,9 @@ namespace opsgnn {
 // `inData` may point at any readable buffer when `hasDataLocal` is 0, and
 // `outData` at any writable buffer when `hasDataGlobal` is 0; both are only
 // dereferenced when the corresponding flag is set.
+//
+// Both architectures implement the same entry points: arch22 moves a tile of
+// edges through UB with vector adds, arch35 runs one SIMT thread per edge.
 void DisjointUnionCooInt32(uint32_t blocks, aclrtStream stream, const int32_t* inRow,
                            const int32_t* inCol, const int32_t* inData, int32_t* outRow,
                            int32_t* outCol, int32_t* outData, int64_t offSrc,

@@ -186,6 +186,7 @@ else:
     from .spadd import spadd
     from .spspmm import spspmm
     from .coalesce import coalesce
+    from .disjoint_union_coo import disjoint_union_coo
     from .random_walk import random_walk
     from .scatter import (
         native_available,
@@ -257,6 +258,7 @@ else:
         'spadd',
         'spspmm',
         'coalesce',
+        'disjoint_union_coo',
         'radius',
         'radius_graph',
         'knn',

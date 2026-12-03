@@ -188,7 +188,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `gather_csr` | Expands segment features using CSR pointers | NPU | [gather_csr - CSR Segment Expansion](docs/en/api_reference.md#gather_csr---csr-segment-expansion) |
 | `segment_mm` | Segmented matmul: row blocks of `a` times the matching `b[r]` | NPU (A2/A3, arch22) | [segment_mm — Segmented Matmul](docs/en/api_reference.md#segment_mm--segmented-matmul) |
 | `gather_mm_scatter` | Gather matmul accumulated into `idx_c` targets | NPU (A2/A3, arch22) | [gather_mm_scatter — Gather Matmul with Scatter Accumulation](docs/en/api_reference.md#gather_mm_scatter--gather-matmul-with-scatter-accumulation) |
-| `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3, arch22) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
+| `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3 arch22, 950 arch35) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
 | `fps` | torch_cluster-compatible farthest point sampling | NPU (Ascend 950) | [fps — Farthest Point Sampling](docs/en/api_reference.md#fps--farthest-point-sampling) |
 | `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |
 | `segment_max_csr` | Segmented max reduction on CSR format | NPU | [segment_max_csr — CSR Segmented Max](docs/en/api_reference.md#segment_max_csr--csr-segmented-max) |

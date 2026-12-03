@@ -13,62 +13,19 @@ reference below, which uses only PyTorch.
 """
 
 import os
+import runpy
+from pathlib import Path
 
 import pytest
 import torch
 
+_GOLDEN = runpy.run_path(Path(__file__).with_name("golden.py"))
+disjoint_union_reference = _GOLDEN["disjoint_union_reference"]
+assert_close = _GOLDEN["assert_close"]
+
 INDEX_DTYPES = (torch.int32, torch.int64)
 INT32_MAX = 2**31 - 1
 DEVICE = os.environ.get("NPU_DEVICE_ID", "0")
-
-
-def disjoint_union_reference(sources, dests, num_rows, num_cols, datas=None):
-    """Concatenate COO matrices with cumulative row/column/nnz offsets.
-
-    ``datas[i] is None`` contributes the global edge index of the matrix, which
-    mirrors the implicit ``Range(0, nnz)`` DGL uses for COO matrices without an
-    explicit data array. The returned data tensor is ``None`` when no matrix
-    carries data.
-    """
-    sources = list(sources)
-    dests = list(dests)
-    num_rows = list(num_rows)
-    num_cols = list(num_cols)
-    datas = [None] * len(sources) if datas is None else list(datas)
-    assert len(dests) == len(sources)
-    assert len(num_rows) == len(sources)
-    assert len(num_cols) == len(sources)
-    assert len(datas) == len(sources)
-
-    has_data = any(data is not None for data in datas)
-    out_sources, out_dests, out_datas = [], [], []
-    offset_rows = 0
-    offset_cols = 0
-    offset_edges = 0
-    for index, source in enumerate(sources):
-        out_sources.append(source + offset_rows)
-        out_dests.append(dests[index] + offset_cols)
-        if has_data:
-            if datas[index] is not None:
-                out_datas.append(datas[index] + offset_edges)
-            else:
-                out_datas.append(
-                    torch.arange(offset_edges, offset_edges + source.numel(), dtype=source.dtype))
-        offset_rows += num_rows[index]
-        offset_cols += num_cols[index]
-        offset_edges += source.numel()
-
-    if not sources:
-        return None, None, None, 0, 0
-    data = torch.cat(out_datas) if has_data else None
-    return torch.cat(out_sources), torch.cat(out_dests), data, offset_rows, offset_cols
-
-
-def assert_close(actual, expected):
-    """Exact integer equality; a mismatched dtype or shape is a failure."""
-    assert actual.dtype == expected.dtype, f"dtype {actual.dtype} != {expected.dtype}"
-    assert actual.shape == expected.shape, f"shape {tuple(actual.shape)} != {tuple(expected.shape)}"
-    torch.testing.assert_close(actual.cpu(), expected.cpu(), rtol=0, atol=0)
 
 
 @pytest.fixture(scope="module")
@@ -101,17 +58,23 @@ def _run(npu_api, sources, dests, num_rows, num_cols, datas=None):
     if datas is not None:
         kwargs["datas"] = [None if data is None else data.npu() for data in datas]
     actual = npu_api(npu_sources, npu_dests, num_rows, num_cols, **kwargs)
-    assert len(actual) == 5
+    if not (len(actual) == 5):
+        raise AssertionError('expected 5 results')
     source, dest, data, total_rows, total_cols = actual
-    assert isinstance(total_rows, int) and isinstance(total_cols, int)
-    assert total_rows == expected[3] and total_cols == expected[4]
-    assert source.device.type == "npu" and dest.device.type == "npu"
+    if not (isinstance(total_rows, int) and isinstance(total_cols, int)):
+        raise AssertionError('total_rows and total_cols must be ints')
+    if not (total_rows == expected[3] and total_cols == expected[4]):
+        raise AssertionError('total extents differ from the reference')
+    if not (source.device.type == "npu" and dest.device.type == "npu"):
+        raise AssertionError('source and dest must live on NPU')
     assert_close(source, expected[0])
     assert_close(dest, expected[1])
     if expected[2] is None:
-        assert data is None
+        if not (data is None):
+            raise AssertionError('data must be None when no matrix carries data')
     else:
-        assert data is not None and data.device.type == "npu"
+        if not (data is not None and data.device.type == "npu"):
+            raise AssertionError('data must be an NPU tensor')
         assert_close(data, expected[2])
     return actual
 
@@ -129,7 +92,8 @@ def test_batch_three_graphs(npu_api, dtype):
     datas = [torch.arange(5, dtype=dtype), torch.arange(2, dtype=dtype),
              torch.arange(3, dtype=dtype)]
     source, dest, data, total_rows, total_cols = _run(npu_api, sources, dests, [3, 2, 3], [3, 2, 3], datas)
-    assert (total_rows, total_cols) == (8, 8)
+    if not ((total_rows, total_cols) == (8, 8)):
+        raise AssertionError('extents must be (8, 8)')
     torch.testing.assert_close(source.cpu(), torch.tensor([0, 1, 2, 0, 1, 3, 4, 5, 6, 7], dtype=dtype))
     torch.testing.assert_close(dest.cpu(), torch.tensor([1, 2, 0, 2, 0, 4, 3, 7, 5, 6], dtype=dtype))
     # Local edge ids are shifted by the accumulated nnz, i.e. a global 0..9 range.
@@ -163,7 +127,8 @@ def test_no_data_returns_none(npu_api, dtype):
     sources = [torch.tensor([0, 1], dtype=dtype), torch.tensor([0], dtype=dtype)]
     dests = [torch.tensor([1, 0], dtype=dtype), torch.tensor([0], dtype=dtype)]
     _, _, data, _, _ = _run(npu_api, sources, dests, [2, 1], [2, 1])
-    assert data is None
+    if not (data is None):
+        raise AssertionError('data must be None when no matrix carries data')
     _run(npu_api, sources, dests, [2, 1], [2, 1], [None, None])
 
 
@@ -173,7 +138,8 @@ def test_single_graph(npu_api, dtype):
     dests = [torch.tensor([1, 2, 0], dtype=dtype)]
     source, _, data, total_rows, total_cols = _run(npu_api, sources, dests, [3], [3])
     torch.testing.assert_close(source.cpu(), torch.tensor([0, 1, 2], dtype=dtype))
-    assert (total_rows, total_cols) == (3, 3)
+    if not ((total_rows, total_cols) == (3, 3)):
+        raise AssertionError('extents must be (3, 3)')
 
 
 @pytest.mark.parametrize("dtype", INDEX_DTYPES)
@@ -187,7 +153,8 @@ def test_empty_graph_in_middle(npu_api, dtype):
     source, dest, data, total_rows, total_cols = _run(npu_api, sources, dests, [4, 0, 4], [4, 0, 4],
                                                      datas)
     # The empty graph still contributes its row/col extent but no edges.
-    assert (total_rows, total_cols) == (8, 8)
+    if not ((total_rows, total_cols) == (8, 8)):
+        raise AssertionError('extents must be (8, 8)')
     torch.testing.assert_close(source.cpu(), torch.tensor([0, 1, 4, 5], dtype=dtype))
     torch.testing.assert_close(dest.cpu(), torch.tensor([1, 0, 5, 4], dtype=dtype))
     torch.testing.assert_close(data.cpu(), torch.tensor([0, 1, 2, 3], dtype=dtype))
@@ -198,10 +165,14 @@ def test_all_graphs_empty(npu_api, dtype):
     sources = [torch.tensor([], dtype=dtype), torch.tensor([], dtype=dtype)]
     dests = [torch.tensor([], dtype=dtype), torch.tensor([], dtype=dtype)]
     source, dest, data, total_rows, total_cols = _run(npu_api, sources, dests, [2, 3], [4, 5])
-    assert source.numel() == 0 and dest.numel() == 0
-    assert source.dtype == dtype and dest.dtype == dtype
-    assert data is None
-    assert (total_rows, total_cols) == (5, 9)
+    if not (source.numel() == 0 and dest.numel() == 0):
+        raise AssertionError('both empty graphs must produce empty outputs')
+    if not (source.dtype == dtype and dest.dtype == dtype):
+        raise AssertionError('empty outputs must keep the input dtype')
+    if not (data is None):
+        raise AssertionError('data must be None when no matrix carries data')
+    if not ((total_rows, total_cols) == (5, 9)):
+        raise AssertionError('extents must be (5, 9)')
 
 
 @pytest.mark.parametrize("dtype", INDEX_DTYPES)
@@ -217,7 +188,8 @@ def test_zero_row_graph_with_data(npu_api, dtype):
 def test_non_contiguous_inputs(npu_api, dtype):
     base = torch.tensor([0, 9, 1, 9, 2, 9, 0, 9, 1, 9], dtype=dtype)[::2]
     dest = torch.tensor([1, 9, 2, 9, 0, 9, 2, 9, 0, 9], dtype=dtype)[::2]
-    assert not base.is_contiguous()
+    if not (not base.is_contiguous()):
+        raise AssertionError('the sliced input must be non-contiguous')
     sources = [base[:3], base[3:]]
     dests = [dest[:3], dest[3:]]
     _run(npu_api, sources, dests, [3, 2], [3, 2])
@@ -238,7 +210,8 @@ def test_multiple_tiles_and_cores(npu_api, dtype):
         num_rows.append(rows)
         num_cols.append(rows + 1)
     _, _, data, total_rows, total_cols = _run(npu_api, sources, dests, num_rows, num_cols, datas)
-    assert total_rows == sum(num_rows) and total_cols == sum(num_cols)
+    if not (total_rows == sum(num_rows) and total_cols == sum(num_cols)):
+        raise AssertionError('total extents equal the summed per-graph extents')
 
 
 @pytest.mark.parametrize("dtype", INDEX_DTYPES)
@@ -279,7 +252,8 @@ def test_multi_tile_per_core(npu_api, dtype):
     # The data-less matrix continues the global edge index at the accumulated nnz.
     torch.testing.assert_close(data[-3:].cpu(), torch.tensor([edges, edges + 1, edges + 2], dtype=dtype))
     torch.testing.assert_close(source[-3:].cpu(), torch.tensor([1000, 1000, 1000], dtype=dtype))
-    assert source.numel() == edges + 3
+    if not (source.numel() == edges + 3):
+        raise AssertionError('the appended edges must not be dropped')
 
 
 @pytest.mark.parametrize("dtype", INDEX_DTYPES)
@@ -289,7 +263,8 @@ def test_large_offsets_stay_exact(npu_api, dtype):
     dests = [torch.tensor([1, 0], dtype=dtype), torch.tensor([1, 0], dtype=dtype)]
     num_rows = [1_000_000, 2_000_000]
     _, dest, _, total_rows, _ = _run(npu_api, sources, dests, num_rows, num_rows)
-    assert total_rows == 3_000_000
+    if not (total_rows == 3_000_000):
+        raise AssertionError('total_rows must equal the summed graph rows')
     torch.testing.assert_close(dest.cpu(), torch.tensor([1, 0, 1_000_001, 1_000_000], dtype=dtype))
 
 
@@ -301,7 +276,8 @@ def test_int32_boundary_values_stay_exact(npu_api):
     datas = [torch.tensor([0], dtype=torch.int64), torch.tensor([1], dtype=torch.int64)]
     source, dest, data, total_rows, _ = _run(npu_api, sources, dests,
                                              [biggest - 2, 2], [biggest - 2, 2], datas)
-    assert total_rows == biggest
+    if not (total_rows == biggest):
+        raise AssertionError('total_rows must equal the largest legal extent')
     torch.testing.assert_close(source.cpu(), torch.tensor([0, biggest - 2 + 1], dtype=torch.int64))
     torch.testing.assert_close(dest.cpu(), torch.tensor([0, biggest], dtype=torch.int64))
     torch.testing.assert_close(data.cpu(), torch.tensor([0, 1 + 1], dtype=torch.int64))

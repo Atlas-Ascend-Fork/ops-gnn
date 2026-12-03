@@ -15,6 +15,7 @@
 #include <pybind11/pybind11.h>
 #include <string>
 #include "coalesce/op_host/coalesce.h"
+#include "disjoint_union_coo/op_host/disjoint_union_coo.h"
 #include "edge_softmax/op_host/edge_softmax.h"
 #include "fps/op_host/fps.h"
 #include "gather_csr/op_host/gather_csr.h"
@@ -42,7 +43,6 @@
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
-#include "disjoint_union_coo/op_host/disjoint_union_coo.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
@@ -322,6 +322,17 @@ void BindCoalesce(py::module_& m)
           "Coalesce (deduplicate and reduce) a COO edge list on Ascend NPU");
 }
 
+// The disjoint-union concatenation has a native kernel on both targets, so the
+// binding is shared; each architecture only supplies its own launch.
+void BindDisjointUnionCoo(py::module_& m)
+{
+    m.def("disjoint_union_coo", &opsgnn::DisjointUnionCoo, py::arg("sources"), py::arg("dests"),
+          py::arg("num_rows"), py::arg("num_cols"),
+          py::arg("datas") = std::vector<std::optional<torch::Tensor>>{},
+          "Concatenate COO matrices with cumulative row/column/nnz offsets on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 #ifdef OPSGNN_DAV_2201
 // The A2 scatter front end exposes the derived group metadata, the in-place
 // legality check and both forward entry points; kept together so BindArch22
@@ -372,11 +383,6 @@ void BindArch22SpmmFamily(py::module_& m)
           py::arg("x"), py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
           py::arg("out") = py::none(), py::arg("empty_value") = py::none(),
           "Unified two-dimensional CSR SpMM on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
-    m.def("disjoint_union_coo", &opsgnn::DisjointUnionCoo, py::arg("sources"), py::arg("dests"),
-          py::arg("num_rows"), py::arg("num_cols"),
-          py::arg("datas") = std::vector<std::optional<torch::Tensor>>{},
-          "Concatenate COO matrices with cumulative row/column/nnz offsets on Ascend NPU",
-          py::call_guard<py::gil_scoped_release>());
 }
 
 void BindCsrRowWiseSampling(py::module_& m)
@@ -663,6 +669,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     BindScatterLogSumExp(m);
     BindScatterStd(m);
     BindEdgeSoftmax(m);
+    // disjoint_union_coo now has a native kernel on both architectures, so the
+    // binding is shared like the scatter family above.
+    BindDisjointUnionCoo(m);
 #ifdef OPSGNN_WITH_EXPERIMENTAL
     m.def_submodule("experimental");
 #endif

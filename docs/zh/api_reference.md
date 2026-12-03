@@ -2378,7 +2378,7 @@ ops_gnn.disjoint_union_coo(
 - 只搬运边表数据：输入的 `row_sorted`/`col_sorted` 等有序性信息不由本接口维护，
   与 DGL 一样由调用方自行记录。
 - NPU 上异步执行于当前 stream，读取结果前先 `torch.npu.synchronize()`。
-- 仅 arch22（A2/A3）提供，与 DGL 的 Ascend 实现一致。
+- arch22（A2/A3）与 arch35（A5/950）均提供，与 DGL 的 Ascend 实现一致。
 
 ```python
 import torch
@@ -2394,12 +2394,14 @@ s, d, e, total_rows, total_cols = ops_gnn.disjoint_union_coo(
 ```
 
 实现说明：每个矩阵单独发射一次 kernel，偏移作为标量参数传入（无需 device 端
-tiling 缓冲）；kernel 按 AIV 均分边区间，UB 分块后原地加偏移再写回。arch22 的向量
-单元没有 64 位加法，`int64` 走"窄化到低 32 位 → `Adds` → 扩回 64 位"，因此要求
+tiling 缓冲）。arch22 上 kernel 按 AIV 均分边区间，UB 分块后原地加偏移再写回；arch22
+的向量单元没有 64 位加法，`int64` 走"窄化到低 32 位 → `Adds` → 扩回 64 位"，因此要求
 平移后的 id/data 落在 int32 范围内——本接口已限制拼接后 rows/cols/nnz ≤ `INT32_MAX`，
-合法 COO 天然满足；`int32` 直接一次向量 `Adds`。
+合法 COO 天然满足；`int32` 直接一次向量 `Adds`。arch35 上 kernel 改为 SIMT：每条边一个
+线程，按 grid 步长覆盖整段边区间，偏移在同一线程内完成加法；`int64` 走原生 64 位整数
+运算，无需窄化。
 
-测试位于 `test/disjoint_union_coo/arch22/`。
+测试位于 `test/disjoint_union_coo/arch22/` 与 `test/disjoint_union_coo/arch35/`。
 
 ### coalesce — PyG 边去重
 

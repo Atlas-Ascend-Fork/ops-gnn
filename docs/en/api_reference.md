@@ -2599,7 +2599,8 @@ materialises for COO matrices without a data array. The returned data tensor is
   `col_sorted` is not tracked here, exactly as in DGL; the caller keeps it.
 - Runs asynchronously on the current NPU stream; call `torch.npu.synchronize()`
   before reading results on the host.
-- Available on arch22 (A2/A3) only, matching the DGL Ascend implementation.
+- Available on both arch22 (A2/A3) and arch35 (A5/950), matching the DGL Ascend
+  implementation.
 
 ```python
 import torch
@@ -2615,14 +2616,18 @@ s, d, e, total_rows, total_cols = ops_gnn.disjoint_union_coo(
 ```
 
 Implementation notes: one kernel launch per matrix with the offsets passed as
-scalar arguments (no device tiling buffer); each AIV owns an equal slice of the
-edge range and shifts UB tiles in place. The arch22 vector unit has no 64-bit
-add, so `int64` shifts as narrow to the low word, vector `Adds`, widen back.
-That requires the shifted ids/data to stay inside int32 range, which this
+scalar arguments (no device tiling buffer). On arch22 each AIV owns an equal
+slice of the edge range and shifts UB tiles in place; the arch22 vector unit has
+no 64-bit add, so `int64` shifts as narrow to the low word, vector `Adds`, widen
+back. That requires the shifted ids/data to stay inside int32 range, which this
 interface already enforces by capping concatenated rows/cols/nnz at `INT32_MAX`
-and which any valid COO satisfies; `int32` needs a single vector `Adds`.
+and which any valid COO satisfies; `int32` needs a single vector `Adds`. On
+arch35 the kernel is SIMT: one thread per edge, striding over the edge range,
+adding the offset in-register with native 64-bit integer arithmetic, so `int64`
+needs no narrowing.
 
-Tests live in `test/disjoint_union_coo/arch22/`.
+Tests live in `test/disjoint_union_coo/arch22/` and
+`test/disjoint_union_coo/arch35/`.
 
 ### coalesce — PyG Edge Coalescing
 

@@ -8,7 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "disjoint_union_coo/op_kernel/arch22/disjoint_union_coo.h"
+#include "disjoint_union_coo/op_kernel/common/disjoint_union_coo.h"
 
 #include <type_traits>
 
