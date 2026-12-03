@@ -1660,6 +1660,62 @@ c = ops_gnn.segment_mm(a, b, seglen)          # [18, 6]
 
 ---
 
+### csr_slice_rows — CSR Row Slicing
+
+**Signature:**
+
+```python
+def csr_slice_rows(indptr, indices, rows=None, *, start=None, end=None, data=None)
+    -> (Tensor, Tensor, Tensor)
+```
+
+Slices a CSR sub-matrix by a row list or a contiguous row range and returns
+`(indptr, indices, data)`:
+
+```text
+rows form:   rows are concatenated in the given order; repeats are kept and
+             out-of-range ids contribute no entry
+range form:  [start, end); the boundary array is shifted by indptr[start]
+```
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU |
+| `indices` | Tensor | 1-D int32/int64 edge columns with the same dtype and device |
+| `rows` | OptTensor | 1-D row ids; may repeat, be unsorted or out of range |
+| `start` / `end` | int | Contiguous range, `0 <= start <= end <= num_rows` |
+| `data` | OptTensor | Per-entry values with the index dtype; omitted means the global edge id (same convention as `coo_to_csr`) |
+
+**Returns**: `(indptr, indices, data)`. `indptr` has `len(rows) + 1` or
+`end - start + 1` boundaries; `indices`/`data` hold one element per kept entry.
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 3, 1, 2, 4, 0, 1, 2, 3], dtype=torch.int64, device="npu")
+
+# contiguous range: indices/data are zero-copy views of the input
+out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
+    indptr, indices, start=1, end=3)
+
+# row list
+out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
+    indptr, indices, torch.tensor([3, 0, 3], dtype=torch.int64, device="npu"))
+```
+
+**Limitations**
+
+- int32/int64 indices only; `indptr`/`indices`/`rows`/`data` share one dtype and device.
+- The row-list form builds the boundary prefix sum on a single core and reads the
+  total entry count back once to trim the output; out-of-range ids act as empty rows.
+- The range form only shifts the boundaries on device; `indices`/`data` are views
+  and involve no copy.
+- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+
+---
+
 ### gather_mm — Gather Matmul
 
 **Signature:**

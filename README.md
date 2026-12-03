@@ -210,6 +210,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `ptr2ind` | CSR 行指针转行索引（对齐 torch_sparse） | NPU | [ptr2ind — CSR 行指针转行索引](docs/zh/api_reference.md#ptr2ind--csr-行指针转行索引) |
 | `csr_transpose` | CSR 结构转置为 CSC（torch_sparse `transpose` 的结构部分） | NPU（A2/A3、950） | [csr_transpose — CSR 结构转置](docs/zh/api_reference.md#csr_transpose--csr-结构转置) |
 | `csr_get_row_nnz` | CSR 每行非零元个数（入度/行长度） | NPU（A2/A3，arch22） | [csr_get_row_nnz — CSR 每行非零元个数](docs/zh/api_reference.md#csr_get_row_nnz--csr-每行非零元个数) |
+| `csr_slice_rows` | 按行列表或连续行区间切分 CSR，输出 CSR | NPU（A2/A3，arch22） | [csr_slice_rows — CSR 行切分](docs/zh/api_reference.md#csr_slice_rows--csr-行切分) |
 | `index_sort` | 稳定索引排序，返回排序结果与置换（对齐 PyG） | NPU（A2/A3、950） | [index_sort — 稳定索引排序](docs/zh/api_reference.md#index_sort--稳定索引排序) |
 | `sort_edge_index` | COO 边表按源/目标节点排序并搬移边属性（对齐 PyG） | NPU（A2/A3、950） | [sort_edge_index — COO 边表排序](docs/zh/api_reference.md#sort_edge_index--coo-边表排序) |
 | `scatter` / `scatter_*` | 与 torch_scatter 对齐的索引分组归约 | NPU / CPU float64、int64 回退 | [scatter — Scatter 系列归约](docs/zh/api_reference.md#scatter--scatter-系列归约) |

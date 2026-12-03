@@ -40,6 +40,7 @@
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
+#include "csr_slice_rows/op_host/csr_slice_rows.h"
 #include "disjoint_union_coo/op_host/disjoint_union_coo.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
@@ -426,16 +427,30 @@ void BindCooHasDuplicate(py::module_& m)
           "edge pair on NPU (backs g.is_multigraph)");
 }
 
-void BindArch22(py::module_& m)
+void BindCsrOps(py::module_& m)
 {
-    ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
-    m.attr("npu_arch") = "dav-2201";
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
     m.def("csr_get_row_nnz", &opsgnn::CsrGetRowNnz, py::arg("indptr"), py::arg("rows"),
           "Per-row entry counts of a CSR matrix on Ascend NPU",
           py::call_guard<py::gil_scoped_release>());
+    m.def("csr_slice_rows", &opsgnn::CsrSliceRows, py::arg("indptr"), py::arg("indices"),
+          py::arg("rows"), py::arg("data") = py::none(),
+          "Slice a row list out of a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+    m.def("csr_slice_rows_range", &opsgnn::CsrSliceRowsRange, py::arg("indptr"),
+          py::arg("indices"), py::arg("start"), py::arg("end"),
+          py::arg("data") = py::none(),
+          "Slice a contiguous row range out of a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
+void BindArch22(py::module_& m)
+{
+    ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
+    m.attr("npu_arch") = "dav-2201";
+    BindCsrOps(m);
     m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
           py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
           "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",

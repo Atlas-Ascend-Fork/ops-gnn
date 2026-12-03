@@ -1552,6 +1552,57 @@ c = ops_gnn.segment_mm(a, b, seglen)          # [18, 6]
 
 ---
 
+### csr_slice_rows — CSR 行切分
+
+**函数签名：**
+
+```python
+def csr_slice_rows(indptr, indices, rows=None, *, start=None, end=None, data=None)
+    -> (Tensor, Tensor, Tensor)
+```
+
+按行列表或连续行区间切出 CSR 子矩阵，返回 `(indptr, indices, data)`：
+
+```text
+rows 形式：  按 rows 的顺序拼接各行；重复行照常拼接，越界/负数行不产生元素
+start/end：  取 [start, end)，边界数组整体减去 indptr[start]
+```
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU |
+| `indices` | Tensor | 1 维 int32/int64，与 `indptr` 同 dtype、同设备 |
+| `rows` | OptTensor | 1 维行 id，可重复、无序、越界 |
+| `start` / `end` | int | 连续区间，`0 <= start <= end <= num_rows` |
+| `data` | OptTensor | 每条边的值，dtype 与索引一致；省略时输出全局边 id（与 `coo_to_csr` 约定一致） |
+
+**返回值**：`(indptr, indices, data)`。`indptr` 长度为 `len(rows) + 1` 或 `end - start + 1`，`indices`/`data` 每个保留元素一项。
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 3, 1, 2, 4, 0, 1, 2, 3], dtype=torch.int64, device="npu")
+
+# 连续区间：indices/data 为原数组的零拷贝视图
+out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
+    indptr, indices, start=1, end=3)
+
+# 行列表
+out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
+    indptr, indices, torch.tensor([3, 0, 3], dtype=torch.int64, device="npu"))
+```
+
+**限制与说明**
+
+- 仅 int32/int64 索引；`indptr`/`indices`/`rows`/`data` 必须同 dtype、同 NPU 设备。
+- 行列表形式在单核上顺序构建边界前缀和，并读回一次总元素数用于裁剪输出；越界行按空行处理。
+- 区间形式只在设备上平移边界数组，`indices`/`data` 是原数组视图，不拷贝。
+- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+
+---
+
 ### gather_mm — Gather 矩阵乘
 
 **函数签名：**
