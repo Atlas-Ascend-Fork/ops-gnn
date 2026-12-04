@@ -188,7 +188,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `segment_mm` | 分段矩阵乘：`a` 的行按 `seglen_a` 分块后与 `b[r]` 相乘 | NPU（A2/A3，arch22） | [segment_mm — 分段矩阵乘](docs/zh/api_reference.md#segment_mm--分段矩阵乘) |
 | `gather_mm_scatter` | 按 `idx_c` 散射累加的 Gather 矩阵乘 | NPU（A2/A3，arch22） | [gather_mm_scatter — Gather 矩阵乘散射累加](docs/zh/api_reference.md#gather_mm_scatter--gather-矩阵乘散射累加) |
 | `disjoint_union_coo` | 多个 COO 按累积偏移合并（对齐 DGL `DisjointUnionCoo`） | NPU（A2/A3 arch22、950 arch35） | [disjoint_union_coo — 多个 COO 合并](docs/zh/api_reference.md) |
-| `fps` | 与 torch_cluster 对齐的最远点采样 | NPU（Ascend 950） | [fps — 最远点采样](docs/zh/api_reference.md#fps--最远点采样) |
+| `fps` | 与 torch_cluster 对齐的最远点采样 | NPU（A2/A3 arch22、950 arch35） | [fps — 最远点采样](docs/zh/api_reference.md#fps--最远点采样) |
 | `random_walk` | COO 图上的均匀或 node2vec 偏置随机游走 | NPU | [random_walk — NPU 随机游走](docs/zh/api_reference.md#random_walk--npu-随机游走) |
 | `segment_max_csr` | CSR 格式的分段最大值运算 | NPU | [segment_max_csr — CSR 分段最大值](docs/zh/api_reference.md#segment_max_csr--csr-分段最大值) |
 | `segment_csr` / `segment_*_csr` | int64 CSR 分段归约算子族（sum/add/mean/min/max） | NPU（A2/A3、950） | [segment_csr — int64 CSR 分段归约算子族](docs/zh/api_reference.md#segment_csr--int64-csr-分段归约算子族) |
