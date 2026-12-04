@@ -1079,7 +1079,7 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 **产品支持情况：**
 
-- <term>Ascend 950PR&950DT系列产品</term>：不支持（当前只编译 arch22 内核）
+- <term>Ascend 950PR&950DT系列产品</term>：支持（arch35 原生 SIMT 计数排序内核）
 - <term>Atlas A3系列产品</term>：支持
 - <term>Atlas A2系列产品</term>：支持
 
@@ -1121,7 +1121,7 @@ def coo_to_csr(
 - 支持非连续输入，内部会在当前 stream 上连续化。
 - 结果只取决于输入，与 AIV 核数无关，可逐位比较；重复调用结果一致。
 - 算子不是纯异步：行直方图的独占前缀和在 Host 完成，且 scatter 回填是最后一次设备操作，调用返回前会等待设备完成。
-- 大规模行数会按 UB 容量分成多个 band 重复两趟内核，带宽随 `num_rows / band` 增长。
+- 大规模行数会分成多个 band 重复两趟内核：arch22 按 UB 容量切分，arch35 按 lane 游标工作区上限切分。
 - 不跟踪 DGL 的 `row_sorted`/`col_sorted` 标志；调用方如需保留请自行维护。
 
 **使用示例：**

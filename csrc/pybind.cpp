@@ -28,13 +28,13 @@
 #include "segment_logsumexp/op_host/segment_logsumexp.h"
 #include "scatter/op_host/scatter.h"
 #include "spmm_csr_hetero/op_host/spmm_csr_hetero.h"
+#include "coo_to_csr/op_host/coo_to_csr.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
 #include "common/spmm/host_proof_cache.h"
 #include "binary_elewise/op_host/binary_elewise.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
-#include "coo_to_csr/op_host/coo_to_csr.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
@@ -653,6 +653,10 @@ void BindArch35(py::module_& m)
     RegisterSpadd(m);
     RegisterSpspmm(m);
     BindCoalesce(m);
+    m.def("coo_to_csr", &opsgnn::CooToCsr, py::arg("row"), py::arg("col"), py::arg("num_rows"),
+          py::arg("data") = py::none(),
+          "Convert a COO edge list to CSR (indptr, indices, data) on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
     BindSegmentCoo(m);
     BindArch35Gather(m);
     BindArch35NeighborSearch(m);

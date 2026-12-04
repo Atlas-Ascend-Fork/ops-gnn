@@ -17,8 +17,8 @@
 #include <limits>
 #include <vector>
 
-#include "coo_to_csr/op_kernel/arch22/coo_to_csr.h"
-#include "coo_to_csr/op_kernel/arch22/coo_to_csr_tiling.h"
+#include "coo_to_csr/op_kernel/common/coo_to_csr_launch.h"
+#include "coo_to_csr/op_kernel/common/coo_to_csr_tiling.h"
 #include "common/aiv_launch_utils.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "torch_npu/csrc/core/npu/NPUGuard.h"
@@ -73,11 +73,23 @@ std::vector<uint32_t> BuildRowSplit(int64_t bandBegin, int64_t bandEnd, uint32_t
     return split;
 }
 
-// How the rows are cut into bands for one conversion.
+// How the rows are cut into bands for one pass.
 struct BandPlan {
     int64_t rowsPerBand;
     int64_t numBands;
-    int64_t splitWidth;
+};
+
+// Device table holding one (blocks + 1)-entry row split per band.
+struct SplitTable {
+    uint32_t* device;
+    int64_t width;
+};
+
+// One pass of the conversion: how its rows are banded and which grid runs it.
+struct PassPlan {
+    BandPlan bands;
+    uint32_t blocks;
+    SplitTable split;
 };
 
 // The rows of one band and their even split across the AIVs.
@@ -94,50 +106,146 @@ struct PassContext {
     const void* row;
     uint32_t* counts;
     uint32_t* reduces;
-    uint32_t* rowSplit;
-    uint32_t blocks;
-    BandPlan plan;
+    void* laneSplit;        // arch35 lane cursors, one band-sized slab shared by all bands
     int64_t numRows;
     CooToCsrTilingData tiling;
     aclrtStream stream;
+    PassPlan count;
+    PassPlan scatter;
 };
 
-// The UB budget applies to one AIV's row range, not to the whole band: each
-// block owns rowsPerBand / blocks rows and keeps either a uint32 histogram
-// (count pass) or an IdT cursor (scatter pass). The scatter budget leaves half
-// of the UB to the staging and stream buffers, so a block's cursor stays small
-// while the band stays wide.
-BandPlan PlanBands(int64_t numRows, uint32_t blocks, uint32_t ubAvailable, int64_t elementBytes)
+// Cuts `numRows` into bands of at most `rowsPerBand` rows. `divisor` is clamped
+// to at least one so the division below can never see a zero, whatever capacity
+// the platform reports.
+BandPlan PlanBands(int64_t numRows, int64_t rowsPerBand)
 {
-    const int64_t countRowLimit = (static_cast<int64_t>(ubAvailable) -
-                                   2 * static_cast<int64_t>(COO_TO_CSR_MIN_CHUNK_ELEMS) * elementBytes) /
-                                  static_cast<int64_t>(sizeof(uint32_t));
-    const int64_t scatterRowLimit = static_cast<int64_t>(ubAvailable) / (2 * elementBytes);
-    TORCH_CHECK(countRowLimit > 0, kApi, ": UB capacity too small for COO -> CSR");
-    const int64_t perBlockRows = std::max<int64_t>(std::min(countRowLimit, scatterRowLimit), 1);
-    const int64_t rowsPerBand =
-        std::min<int64_t>(numRows, perBlockRows * static_cast<int64_t>(blocks));
-    const int64_t numBands = (numRows + rowsPerBand - 1) / rowsPerBand;
-    return BandPlan{rowsPerBand, numBands, static_cast<int64_t>(blocks) + 1};
+    const int64_t rows = std::min<int64_t>(numRows, rowsPerBand);
+    const int64_t divisor = rows > 0 ? rows : 1;
+    return BandPlan{divisor, (numRows + divisor - 1) / divisor};
 }
 
-BandRange MakeBand(const PassContext& ctx, int64_t band)
+// Rows-per-band and grid geometry resolved once per conversion.
+struct ConversionPlan {
+    uint32_t countBlocks;
+    uint32_t scatterBlocks;
+    BandPlan countBands;
+    BandPlan scatterBands;
+    int64_t laneStride;     // lane cursor elements of one band (0 for arch22)
+};
+
+// Both passes filter the edge array once per block, so their bands are planned
+// apart. The count keeps only a row histogram in UB; the scatter keeps a
+// per-row cursor for every row of its band. The count limit leaves room for the
+// two stream chunks and the 64-byte reduction line the arch22 kernel allocates
+// next to its histogram.
+ConversionPlan PlanConversion(int64_t numRows, uint32_t aivBlocks, uint32_t ubAvailable,
+                              int64_t elementBytes)
+{
+    const int64_t countRowLimit =
+        (static_cast<int64_t>(ubAvailable) -
+         2 * static_cast<int64_t>(COO_TO_CSR_MIN_CHUNK_ELEMS) * elementBytes -
+         static_cast<int64_t>(COO_TO_CSR_CACHE_LINE_BYTES)) /
+        static_cast<int64_t>(sizeof(uint32_t));
+    TORCH_CHECK(countRowLimit > 0, kApi, ": UB capacity too small for COO -> CSR");
+
+    ConversionPlan plan;
+    plan.countBlocks = aivBlocks;
+    plan.scatterBlocks = aivBlocks;
+    plan.laneStride = 0;
+#ifdef OPSGNN_DAV_2201
+    const int64_t scatterRowLimit = static_cast<int64_t>(ubAvailable) / (2 * elementBytes);
+    plan.countBands = PlanBands(numRows, countRowLimit * static_cast<int64_t>(plan.countBlocks));
+    plan.scatterBands = PlanBands(numRows, scatterRowLimit * static_cast<int64_t>(plan.scatterBlocks));
+#else
+    const int64_t countRowsPerBlock =
+        std::min<int64_t>(countRowLimit, COO_TO_CSR_SIMT_COUNT_ROWS);
+    const int64_t laneRowLimit =
+        COO_TO_CSR_SIMT_LANE_BYTES / (static_cast<int64_t>(COO_TO_CSR_SCATTER_LANES) * elementBytes);
+    plan.countBands = PlanBands(numRows, countRowsPerBlock * static_cast<int64_t>(plan.countBlocks));
+    plan.scatterBands = PlanBands(numRows, laneRowLimit);
+    plan.laneStride = static_cast<int64_t>(COO_TO_CSR_SCATTER_LANES) * plan.scatterBands.rowsPerBand;
+#endif
+    return plan;
+}
+
+// Device scratch of one conversion. Each band owns its split table; the lane
+// cursor slab is shared by every band because scatter launches are serialized on
+// one stream and each band clears its own cursor rows before use.
+struct Scratch {
+    torch::Tensor counts;
+    torch::Tensor reduces;
+    torch::Tensor countSplit;
+    torch::Tensor scatterSplit;
+    torch::Tensor laneSplit;
+};
+
+Scratch MakeScratch(const torch::Tensor& row, const ConversionPlan& plan, int64_t numRows)
+{
+    const auto countOptions = row.options().dtype(at::kInt);
+    Scratch scratch;
+    scratch.counts = torch::empty({numRows}, countOptions);
+    scratch.reduces =
+        torch::empty({static_cast<int64_t>(plan.countBlocks) * COO_TO_CSR_REDUCE_WORDS}, countOptions);
+    scratch.countSplit = torch::empty(
+        {plan.countBands.numBands * (static_cast<int64_t>(plan.countBlocks) + 1)}, countOptions);
+    scratch.scatterSplit = torch::empty(
+        {plan.scatterBands.numBands * (static_cast<int64_t>(plan.scatterBlocks) + 1)}, countOptions);
+#ifndef OPSGNN_DAV_2201
+    scratch.laneSplit = torch::empty({plan.laneStride}, row.options());
+#endif
+    return scratch;
+}
+
+PassContext MakePassContext(const torch::Tensor& row, const Scratch& scratch, const ConversionPlan& plan,
+                            int64_t numRows, int64_t nnz, bool hasData, uint32_t ubAvailable)
+{
+    CooToCsrTilingData tiling;
+    tiling.nnz = nnz;
+    tiling.numRows = static_cast<uint32_t>(numRows);
+    tiling.ubAvailable = ubAvailable;
+    tiling.hasData = hasData ? 1u : 0u;
+    tiling.bandRows = 0;
+    tiling.rowsPerBlock = 0;
+
+    PassContext ctx;
+    ctx.row = row.data_ptr();
+    ctx.counts = reinterpret_cast<uint32_t*>(scratch.counts.data_ptr<int32_t>());
+    ctx.reduces = reinterpret_cast<uint32_t*>(scratch.reduces.data_ptr<int32_t>());
+    ctx.laneSplit = nullptr;
+#ifndef OPSGNN_DAV_2201
+    ctx.laneSplit = scratch.laneSplit.data_ptr();
+#endif
+    ctx.numRows = numRows;
+    ctx.tiling = tiling;
+    ctx.stream = c10_npu::getCurrentNPUStream(row.device().index()).stream();
+    ctx.count.bands = plan.countBands;
+    ctx.count.blocks = plan.countBlocks;
+    ctx.count.split = {reinterpret_cast<uint32_t*>(scratch.countSplit.data_ptr<int32_t>()),
+                       static_cast<int64_t>(plan.countBlocks) + 1};
+    ctx.scatter.bands = plan.scatterBands;
+    ctx.scatter.blocks = plan.scatterBlocks;
+    ctx.scatter.split = {reinterpret_cast<uint32_t*>(scratch.scatterSplit.data_ptr<int32_t>()),
+                         static_cast<int64_t>(plan.scatterBlocks) + 1};
+    return ctx;
+}
+
+BandRange MakeBand(const PassPlan& plan, int64_t numRows, int64_t band)
 {
     BandRange range;
-    range.begin = band * ctx.plan.rowsPerBand;
-    range.end = std::min<int64_t>(range.begin + ctx.plan.rowsPerBand, ctx.numRows);
+    range.begin = band * plan.bands.rowsPerBand;
+    range.end = std::min<int64_t>(range.begin + plan.bands.rowsPerBand, numRows);
     range.rows = static_cast<uint32_t>(range.end - range.begin);
-    range.activeBlocks = std::min<uint32_t>(ctx.blocks, range.rows);
-    range.split = BuildRowSplit(range.begin, range.end, range.activeBlocks, ctx.blocks);
+    range.activeBlocks = std::min<uint32_t>(plan.blocks, range.rows);
+    range.split = BuildRowSplit(range.begin, range.end, range.activeBlocks, plan.blocks);
     return range;
 }
 
-// A band owns its split slice, so the scatter launches of neighbouring bands
-// never race on the buffer.
-void UploadBandSplit(const PassContext& ctx, int64_t band, const BandRange& range)
+// A band owns its split slice, so the launches of neighbouring bands never race
+// on the buffer.
+void UploadBandSplit(const PassPlan& plan, int64_t band, const BandRange& range)
 {
-    uint32_t* device = ctx.rowSplit + band * ctx.plan.splitWidth;
-    const size_t bytes = static_cast<size_t>(ctx.blocks + 1) * sizeof(uint32_t);
+    uint32_t* device = plan.split.device + band * plan.split.width;
+    const size_t bytes = static_cast<size_t>(plan.blocks + 1) * sizeof(uint32_t);
     CheckAcl(aclrtMemcpy(device, bytes, range.split.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE),
              "row split upload");
 }
@@ -165,11 +273,14 @@ std::vector<IdT> RunCountPass(const PassContext& ctx)
     indptrHost.reserve(static_cast<size_t>(ctx.numRows) + 1);
     std::vector<uint32_t> countsHost;
     std::vector<uint32_t> reducesHost;
-    for (int64_t band = 0; band < ctx.plan.numBands; ++band) {
-        const BandRange range = MakeBand(ctx, band);
-        UploadBandSplit(ctx, band, range);
-        CooToCsrCount<IdT>(ctx.blocks, ctx.stream, static_cast<const IdT*>(ctx.row), ctx.counts,
-                           ctx.reduces, ctx.rowSplit + band * ctx.plan.splitWidth, ctx.tiling);
+    for (int64_t band = 0; band < ctx.count.bands.numBands; ++band) {
+        const BandRange range = MakeBand(ctx.count, ctx.numRows, band);
+        UploadBandSplit(ctx.count, band, range);
+        CooToCsrTilingData bandTiling = ctx.tiling;
+        bandTiling.bandRows = range.rows;
+        bandTiling.rowsPerBlock = (range.rows + ctx.count.blocks - 1) / ctx.count.blocks;
+        CooToCsrCount<IdT>(ctx.count.blocks, ctx.stream, static_cast<const IdT*>(ctx.row), ctx.counts,
+                           ctx.reduces, ctx.count.split.device + band * ctx.count.split.width, bandTiling);
         // The scan below reads the histogram on the host, so the count pass of
         // the band has to complete before the read-back.
         CheckAcl(aclrtSynchronizeStream(ctx.stream), "count pass synchronisation");
@@ -196,17 +307,22 @@ std::vector<IdT> RunCountPass(const PassContext& ctx)
 }
 
 // Pass 2 per band: replay the edges in global order and place them at the
-// scanned cursors. Each band owns its split, so no sync is needed here.
+// scanned cursors. Bands share one lane slab; the launches are ordered on
+// `ctx.stream`, so the next band only starts after the current one has finished.
 template <typename IdT>
 void RunScatterPass(const PassContext& ctx, const IdT* col, const IdT* data, IdT* indptr,
                     IdT* indices, IdT* outData)
 {
-    for (int64_t band = 0; band < ctx.plan.numBands; ++band) {
-        const BandRange range = MakeBand(ctx, band);
-        UploadBandSplit(ctx, band, range);
-        CooToCsrScatter<IdT>(ctx.blocks, ctx.stream, static_cast<const IdT*>(ctx.row), col, data,
+    for (int64_t band = 0; band < ctx.scatter.bands.numBands; ++band) {
+        const BandRange range = MakeBand(ctx.scatter, ctx.numRows, band);
+        UploadBandSplit(ctx.scatter, band, range);
+        CooToCsrTilingData bandTiling = ctx.tiling;
+        bandTiling.bandRows = range.rows;
+        bandTiling.rowsPerBlock = (range.rows + ctx.scatter.blocks - 1) / ctx.scatter.blocks;
+        CooToCsrScatter<IdT>(ctx.scatter.blocks, ctx.stream, static_cast<const IdT*>(ctx.row), col, data,
                              indptr, indices, outData,
-                             ctx.rowSplit + band * ctx.plan.splitWidth, ctx.tiling);
+                             ctx.scatter.split.device + band * ctx.scatter.split.width, ctx.laneSplit,
+                             bandTiling);
     }
 }
 
@@ -229,35 +345,12 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> CooToCsrImpl(const torch
     TORCH_CHECK(numRows > 0, kApi, ": row ids outside [0, 0) detected (", nnz, " edges)");
 
     const int64_t wantedBlocks = std::min<int64_t>(numRows, std::numeric_limits<uint32_t>::max());
-    const uint32_t blocks = ops_gnn::sparse::ResolveAivCoreNum(static_cast<uint32_t>(wantedBlocks));
+    const uint32_t aivBlocks = ops_gnn::sparse::ResolveAivCoreNum(static_cast<uint32_t>(wantedBlocks));
     const uint32_t ubAvailable = QueryUbAvailable();
-    const BandPlan plan = PlanBands(numRows, blocks, ubAvailable, static_cast<int64_t>(sizeof(IdT)));
-
-    // Scratch: the per-row histogram, the per-AIV [min, max] pairs and one row
-    // split per band (a band owns its split so the scatter launches never race
-    // on a shared buffer).
-    const auto countOptions = row.options().dtype(at::kInt);
-    torch::Tensor counts = torch::empty({numRows}, countOptions);
-    torch::Tensor reduces =
-        torch::empty({static_cast<int64_t>(blocks) * COO_TO_CSR_REDUCE_WORDS}, countOptions);
-    torch::Tensor rowSplit = torch::empty({plan.numBands * plan.splitWidth}, countOptions);
-
-    CooToCsrTilingData tiling;
-    tiling.nnz = nnz;
-    tiling.numRows = static_cast<uint32_t>(numRows);
-    tiling.ubAvailable = ubAvailable;
-    tiling.hasData = hasData ? 1u : 0u;
-
-    PassContext ctx;
-    ctx.row = row.data_ptr();
-    ctx.counts = reinterpret_cast<uint32_t*>(counts.data_ptr<int32_t>());
-    ctx.reduces = reinterpret_cast<uint32_t*>(reduces.data_ptr<int32_t>());
-    ctx.rowSplit = reinterpret_cast<uint32_t*>(rowSplit.data_ptr<int32_t>());
-    ctx.blocks = blocks;
-    ctx.plan = plan;
-    ctx.numRows = numRows;
-    ctx.tiling = tiling;
-    ctx.stream = c10_npu::getCurrentNPUStream(row.device().index()).stream();
+    const ConversionPlan plan =
+        PlanConversion(numRows, aivBlocks, ubAvailable, static_cast<int64_t>(sizeof(IdT)));
+    const Scratch scratch = MakeScratch(row, plan, numRows);
+    const PassContext ctx = MakePassContext(row, scratch, plan, numRows, nnz, hasData, ubAvailable);
 
     const std::vector<IdT> indptrHost = RunCountPass<IdT>(ctx);
     // Every valid edge was counted exactly once: a short total means some row id

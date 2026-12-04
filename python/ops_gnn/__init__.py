@@ -189,6 +189,7 @@ else:
     from .spspmm import spspmm
     from .coalesce import coalesce
     from .disjoint_union_coo import disjoint_union_coo
+    from .coo_to_csr import coo_to_csr
     from .random_walk import random_walk
     from .scatter import (
         native_available,
@@ -261,6 +262,7 @@ else:
         'spspmm',
         'coalesce',
         'disjoint_union_coo',
+        'coo_to_csr',
         'radius',
         'radius_graph',
         'knn',

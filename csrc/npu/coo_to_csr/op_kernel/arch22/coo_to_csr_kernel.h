@@ -16,7 +16,7 @@
 
 #include "kernel_operator.h"
 
-#include "coo_to_csr/op_kernel/arch22/coo_to_csr_tiling.h"
+#include "coo_to_csr/op_kernel/common/coo_to_csr_tiling.h"
 
 /**
  * COO -> CSR by counting sort, two passes on one stream with a host-side

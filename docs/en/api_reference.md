@@ -1157,7 +1157,7 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 **Product support:**
 
-- <term>Ascend 950PR&950DT series</term>: not supported (only the arch22 kernel is built)
+- <term>Ascend 950PR&950DT series</term>: supported (native arch35 SIMT counting-sort kernel)
 - <term>Atlas A3 series</term>: supported
 - <term>Atlas A2 series</term>: supported
 
@@ -1200,7 +1200,7 @@ data is the global edge id of every entry, matching DGL's `COOToCSR`.
 - Non-contiguous inputs are accepted and made contiguous on the current stream.
 - The result depends on the input alone, not on the number of AIVs, and is bit-comparable; repeated calls agree.
 - The operator is not fully asynchronous: the exclusive scan runs on the host and the scatter is the last device pass, so the call waits for the device before returning.
-- Large row counts are split into multiple bands that replay both kernels; the cost grows with `num_rows / band`.
+- Large row counts are split into multiple bands that replay both kernels: arch22 cuts by UB capacity and arch35 cuts by the lane-cursor workspace budget.
 - DGL's `row_sorted`/`col_sorted` flags are not tracked; a caller that needs them keeps them itself.
 
 **Example:**
