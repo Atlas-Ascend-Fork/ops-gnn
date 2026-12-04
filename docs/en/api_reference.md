@@ -2695,9 +2695,11 @@ and `edge_attr` is reduced per duplicate group.
 - Returns `(edge_index, edge_attr)`: `edge_index` is the `[2, U]`
   deduplicated, sorted edge list and `edge_attr` is the `[U, ...]` reduced
   feature tensor (or `None`). `U` is the number of unique edges.
-- Forward only; inputs are never modified. Executes asynchronously on the
-  current NPU stream; synchronise before reading results. Available on A2/A3
-  (arch22) and Ascend 950 (arch35).
+- Endpoints must be non-negative and smaller than an explicitly supplied
+  `num_nodes`; invalid values are rejected before sort keys are formed.
+- Forward only; inputs are never modified. Non-empty inputs synchronize to
+  validate endpoint bounds, then computation uses the current NPU stream;
+  synchronise before reading results. Available on A2/A3 (arch22) and Ascend 950 (arch35).
 
 ```python
 import torch

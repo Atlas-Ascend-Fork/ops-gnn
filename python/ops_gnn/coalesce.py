@@ -34,7 +34,8 @@ def coalesce(
 
     The sort and duplicate detection run on the NPU; a dedicated Ascend C
     kernel folds each contiguous group of the sorted ``edge_attr`` into one
-    output row. The operation is asynchronous on the current NPU stream;
+    output row. Non-empty inputs synchronize to validate endpoint bounds before
+    forming sort keys. Subsequent computation uses the current NPU stream;
     synchronise before reading the results on the host.
 
     Args:
@@ -43,6 +44,7 @@ def coalesce(
             features. ``None`` deduplicates the edges without a reduction.
         num_nodes: Key radix used to build the sort key. When ``None`` it is
             derived from the largest endpoint (PyG ``maybe_num_nodes``).
+            Endpoints must be non-negative and smaller than ``num_nodes``.
         reduce: Reduction for duplicate groups: ``"sum"`` (alias ``"add"``),
             ``"mean"``, ``"min"`` or ``"max"``.
         is_sorted: When ``True`` the input is assumed to be already sorted by

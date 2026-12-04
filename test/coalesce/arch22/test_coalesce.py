@@ -136,11 +136,16 @@ def test_is_sorted(npu_api):
 def test_explicit_num_nodes(npu_api):
     edge_index, attr = _random_graph(50, 6, seed=4)
     _run(npu_api, edge_index, attr, reduce="sum", num_nodes=100)
+    edges = torch.tensor([[0, 1], [2, 0]], dtype=torch.int64)
+    weights = torch.tensor([5., 7.])
+    for num_nodes in (None, 3):
+        _run(npu_api, edges, weights, num_nodes=num_nodes)
 
 
 def test_empty_no_attr(npu_api):
     edge_index = torch.empty((2, 0), dtype=torch.int64)
     _run(npu_api, edge_index)
+    _run(npu_api, edge_index, num_nodes=0)
 
 
 def test_empty_with_attr(npu_api):
@@ -320,3 +325,26 @@ def test_rejects_bad_num_nodes(npu_api):
         npu_api(_valid_edges(), None, num_nodes=2**32)
     with pytest.raises(TypeError):
         npu_api(_valid_edges(), None, num_nodes=1.5)
+
+
+def test_rejects_endpoint_key_collision(npu_api):
+    edge_index = torch.tensor([[0, 1], [2, 0]], dtype=torch.int64, device="npu")
+    attr = torch.tensor([5., 7.], device="npu")
+    with pytest.raises(RuntimeError, match="smaller than num_nodes"):
+        npu_api(edge_index, attr, num_nodes=2)
+    assert edge_index.cpu().tolist() == [[0, 1], [2, 0]]
+    assert attr.cpu().tolist() == [5., 7.]
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_rejects_negative_endpoint(npu_api, axis):
+    edge_index = torch.tensor([[0, 1], [1, 2]], dtype=torch.int64, device="npu")
+    edge_index[axis, 0] = -1
+    with pytest.raises(RuntimeError, match="non-negative endpoints"):
+        npu_api(edge_index, num_nodes=3)
+
+
+def test_rejects_inferred_radix_overflow(npu_api):
+    edge_index = torch.tensor([[0], [torch.iinfo(torch.int64).max]], device="npu")
+    with pytest.raises(RuntimeError, match="overflow the edge key"):
+        npu_api(edge_index)

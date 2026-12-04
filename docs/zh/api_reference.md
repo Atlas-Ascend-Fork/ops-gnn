@@ -2459,8 +2459,9 @@ ops_gnn.coalesce(
 - `sort_by_row`：按行优先（`True`）或列优先（`False`）排序。
 - 返回 `(edge_index, edge_attr)`：`edge_index` 为 `[2, U]` 去重且有序的边表，
   `edge_attr` 为 `[U, ...]` 归约结果（无属性时为 `None`）；`U` 为唯一边数。
-- 仅实现前向；输入张量不会被改写。NPU 上异步执行于当前 stream，读取结果前先
-  `torch.npu.synchronize()`。A2/A3（arch22）与 Ascend 950（arch35）均提供。
+- 所有端点必须非负，显式指定 `num_nodes` 时必须小于该值，否则在生成排序键前报错。
+- 仅实现前向；输入张量不会被改写。非空输入会同步读取端点范围完成校验，随后在当前
+  NPU stream 上计算；读取结果前先 `torch.npu.synchronize()`。A2/A3（arch22）与 Ascend 950（arch35）均提供。
 
 ```python
 import torch

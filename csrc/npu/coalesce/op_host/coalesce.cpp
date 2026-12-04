@@ -94,19 +94,24 @@ void ValidateReduce(int64_t reduce) {
                 ": reduce must be sum, mean, min or max");
 }
 
-// Resolve the key radix exactly as PyG's maybe_num_nodes: an explicit value, or
-// one past the largest endpoint when the input is nonempty.
+// Validate endpoints before forming linear keys, then resolve the key radix.
 int64_t ResolveNumNodes(const torch::Tensor &edge_index, const c10::optional<int64_t> &num_nodes) {
-    int64_t resolved;
-    if (num_nodes.has_value()) {
-        resolved = *num_nodes;
-    } else if (edge_index.numel() == 0) {
-        resolved = 0;
-    } else {
-        resolved = edge_index.max().item<int64_t>() + 1;
-    }
+    int64_t resolved = num_nodes.value_or(0);
     TORCH_CHECK(resolved >= 0, kApi, ": num_nodes must be non-negative");
     TORCH_CHECK(resolved <= kMaxNumNodes, kApi, ": num_nodes is too large and would overflow the edge key");
+    if (edge_index.numel() != 0) {
+        // Transfer only two scalars; reject before sorting or reducing attributes.
+        const auto bounds = torch::stack({edge_index.min(), edge_index.max()}).cpu();
+        const auto *values = bounds.data_ptr<int64_t>();
+        TORCH_CHECK(values[0] >= 0, kApi, ": edge_index must contain non-negative endpoints");
+        if (num_nodes.has_value()) {
+            TORCH_CHECK(values[1] < resolved, kApi, ": edge_index endpoints must be smaller than num_nodes");
+        } else {
+            // Check before adding one so INT64_MAX cannot overflow on inference.
+            TORCH_CHECK(values[1] < kMaxNumNodes, kApi, ": inferred num_nodes would overflow the edge key");
+            resolved = values[1] + 1;
+        }
+    }
     return resolved;
 }
 
