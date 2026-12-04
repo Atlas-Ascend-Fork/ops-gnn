@@ -1945,11 +1945,12 @@ y = spmm(ptr, idx, node_features, rhs=edge_features,
 不需要梯度时，950（arch35）原生 SIMT Kernel 承担 `copy_lhs/copy_rhs` 与
 `add/sub/mul/div` 全部消息操作，聚合覆盖 `sum/mean/max/min`，支持一维、二维
 特征和广播，并直接实现 `empty_value`。A2/A3（arch22）上
-`copy_lhs/copy_rhs + sum/max/min` 的不改形状调用继续使用迁移 Kernel；二元消息、
-`mean`、高维特征和需要梯度的调用使用可求导的 NPU Tensor 组合实现。`copy_rhs`
-仅支持 float32；其他路径支持 float16 和 float32。A2/A3 的 `empty_value` 在
-float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效，其 float16 内核只支持 0，
-非零取值会走 Tensor 组合实现。
+`copy_lhs/copy_rhs + sum/max/min` 的不改形状调用继续使用迁移 Kernel；`mul + sum`
+（float16/float32，二维或三维特征）使用融合的逐边乘、按行求和 Kernel；其余
+二元消息、`mean`、高维特征和需要梯度的调用使用可求导的 NPU Tensor 组合实现。
+`copy_rhs` 仅支持 float32；其他路径支持 float16 和 float32。A2/A3 的
+`empty_value` 在 float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效，其 float16
+内核只支持 0，非零取值会走 Tensor 组合实现。
 
 ### bspmm — 批量 CSR 通用聚合
 
@@ -3125,6 +3126,7 @@ pytest test/ -v
 pytest test/spmm_max/arch22/test_spmm_max.py -v
 pytest test/spmm_min/arch22/test_spmm_min.py -v
 pytest test/spmm_sum/arch22/test_spmm_sum.py -v
+pytest test/spmm_mul_sum/arch22/test_spmm_mul_sum.py -v
 pytest test/unified_spmm/arch22/test_unified_spmm.py -v
 pytest test/spmm/arch35/test_spmm.py -v
 pytest test/spmm_sum/arch35/test_spmm_sum.py -v
@@ -3148,6 +3150,7 @@ NPU_DEVICE_ID=<device_id> python test/random_walk/arch35/benchmark_random_walk.p
 NPU_DEVICE_ID=<device_id> python test/spmm_max/arch22/benchmark_spmm_max.py
 NPU_DEVICE_ID=<device_id> python test/spmm_min/arch22/benchmark_spmm_min.py
 NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch22/benchmark_spmm_sum.py
+NPU_DEVICE_ID=<device_id> python test/spmm_mul_sum/arch22/benchmark_spmm_mul_sum.py
 # 三维 BSpMM 示例；max/min 脚本同样支持 --batches
 NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch22/benchmark_spmm_sum.py --batches 4
 NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm.py

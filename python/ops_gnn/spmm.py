@@ -25,6 +25,8 @@ _COPY_LHS_SYMBOLS = {
     "max": "spmm_max_csr",
     "min": "spmm_min_csr",
 }
+_MUL_SUM_KERNEL = getattr(_pybind, "spmm_mul_sum_csr", None)
+_MUL_SUM_DTYPES = (torch.float16, torch.float32)
 
 
 @dataclass(frozen=True)
@@ -336,10 +338,37 @@ def _run_arch22_native(request: _SpmmRequest, lhs: Optional[torch.Tensor],
     if grad_required:
         return None
     if lhs is not None:
-        return _run_arch22_copy_lhs(request, lhs, empty_value)
+        result = _run_arch22_copy_lhs(request, lhs, empty_value)
+        if result is not None:
+            return result
     if edge is not None:
-        return _run_arch22_copy_rhs(request, edge, empty_value)
+        result = _run_arch22_copy_rhs(request, edge, empty_value)
+        if result is not None:
+            return result
+    if lhs is not None and edge is not None:
+        return _run_mul_sum_kernel(request, lhs, edge, grad_required)
     return None
+
+
+def _run_mul_sum_kernel(request: _SpmmRequest, lhs: torch.Tensor,
+                        edge: torch.Tensor,
+                        grad_required: bool) -> Optional[torch.Tensor]:
+    """Native mul+sum kernel: fused per-edge multiply and destination-row sum."""
+    if grad_required or _MUL_SUM_KERNEL is None:
+        return None
+    if request.op != "mul" or request.reduce != "sum":
+        return None
+    if lhs.device.type != "npu" or edge.device.type != "npu":
+        return None
+    if lhs.dtype != edge.dtype or lhs.dtype not in _MUL_SUM_DTYPES:
+        return None
+    expected_rank = 3 if request.batched else 2
+    if lhs.dim() != expected_rank or edge.dim() != expected_rank:
+        return None
+    if lhs.shape[1:] != edge.shape[1:]:
+        return None
+    return _MUL_SUM_KERNEL(request.indptr, request.indices, lhs, edge,
+                           request.out)
 
 
 def _run_native(request: _SpmmRequest, lhs: Optional[torch.Tensor],

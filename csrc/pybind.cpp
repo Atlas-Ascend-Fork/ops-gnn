@@ -50,6 +50,7 @@
 #include "spadd/op_host/spadd.h"
 #include "spmm_max/op_host/spmm_max.h"
 #include "spmm_min/op_host/spmm_min.h"
+#include "spmm_mul_sum/op_host/spmm_mul_sum.h"
 #include "spmm_sum/op_host/spmm_sum.h"
 #include "spspmm/op_host/spspmm.h"
 #include "unified_spmm/op_host/unified_spmm.h"
@@ -379,6 +380,10 @@ void BindArch22SpmmFamily(py::module_& m)
           py::arg("x"), py::arg("out") = py::none(), "CSR SpMM min on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
     m.def("spmm_sum_csr", &opsgnn::SpmmSumCsr, py::arg("indptr"), py::arg("indices"),
           py::arg("x"), py::arg("out") = py::none(), "CSR SpMM sum on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
+    m.def("spmm_mul_sum_csr", &opsgnn::SpmmMulSumCsr, py::arg("indptr"), py::arg("indices"),
+          py::arg("x"), py::arg("edge"), py::arg("out") = py::none(),
+          "CSR SpMM mul-message sum on Ascend NPU",
+          py::call_guard<ExternalCsrProofBoundary>());
     m.def("unified_spmm_csr", &opsgnn::UnifiedSpmmCsr, py::arg("indptr"), py::arg("indices"),
           py::arg("x"), py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
           py::arg("out") = py::none(), py::arg("empty_value") = py::none(),

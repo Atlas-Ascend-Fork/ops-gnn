@@ -2110,12 +2110,14 @@ message operation (`copy_lhs`, `copy_rhs`, `add`, `sub`, `mul`, `div`) and every
 reduction (`sum`, `mean`, `max`, `min`) for one- and two-dimensional features,
 including broadcasting, and honours `empty_value` directly. On A2/A3 (arch22),
 no-gradient `copy_lhs/copy_rhs + sum/max/min` calls whose shapes and dtypes
-match a kernel path still use the migrated NPU kernels; binary messages,
-`mean`, higher-rank features, and calls requiring gradients use differentiable
-NPU tensor operations. `copy_rhs` supports float32; the other paths support
-float16 and float32. On A2/A3, `empty_value` is honoured directly by the
-float32 `copy_lhs/copy_rhs` kernels; their float16 kernels only write 0, so a
-non-zero value takes the tensor-composition path.
+match a kernel path still use the migrated NPU kernels; `mul + sum` with float16
+or float32 features (two- or three-dimensional) uses the fused
+multiply-and-sum kernel. Other binary messages, `mean`, higher-rank features,
+and calls requiring gradients use differentiable NPU tensor operations.
+`copy_rhs` supports float32; the other paths support float16 and float32. On
+A2/A3, `empty_value` is honoured directly by the float32 `copy_lhs/copy_rhs`
+kernels; their float16 kernels only write 0, so a non-zero value takes the
+tensor-composition path.
 
 ### bspmm — General Batched CSR Aggregation
 
@@ -3432,6 +3434,7 @@ pytest test/ -v
 pytest test/spmm_max/arch22/test_spmm_max.py -v
 pytest test/spmm_min/arch22/test_spmm_min.py -v
 pytest test/spmm_sum/arch22/test_spmm_sum.py -v
+pytest test/spmm_mul_sum/arch22/test_spmm_mul_sum.py -v
 pytest test/unified_spmm/arch22/test_unified_spmm.py -v
 pytest test/spmm/arch35/test_spmm.py -v
 pytest test/spmm_sum/arch35/test_spmm_sum.py -v
@@ -3455,6 +3458,7 @@ NPU_DEVICE_ID=<device_id> python test/random_walk/arch35/benchmark_random_walk.p
 NPU_DEVICE_ID=<device_id> python test/spmm_max/arch22/benchmark_spmm_max.py
 NPU_DEVICE_ID=<device_id> python test/spmm_min/arch22/benchmark_spmm_min.py
 NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch22/benchmark_spmm_sum.py
+NPU_DEVICE_ID=<device_id> python test/spmm_mul_sum/arch22/benchmark_spmm_mul_sum.py
 # 3D BSpMM example; the max/min scripts also accept --batches
 NPU_DEVICE_ID=<device_id> python test/spmm_sum/arch22/benchmark_spmm_sum.py --batches 4
 NPU_DEVICE_ID=<device_id> python test/unified_spmm/arch22/benchmark_unified_spmm.py
