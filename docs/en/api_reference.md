@@ -2247,6 +2247,42 @@ copied = sddmm_csr(ptr, idx, lhs, None, op="copy_lhs", lhs_target="v")
 
 Tests live in `test/sddmm_csr/arch22/`.
 
+### update_grad_minmax — Conditional atomic scatter-add for hetero max/min backward
+
+```python
+ops_gnn.update_grad_minmax(feat, idx, idx_etype, type, out=None, dim_size=None) -> Tensor
+```
+
+The single-relation primitive of DGL's `UpdateGradMinMax_hetero`: for every
+element `(r, c)` of `feat`, apply `out[idx[r, c], c] += feat[r, c]` (atomic add)
+whenever `idx_etype[r, c] == type`. It is used by the backward of a hetero SpMM
+with `max`/`min` reduction to route one relation's output gradient into the
+input gradient of the node or edge type identified by `type`. Iterating the
+relations and de-duplicating `copy_lhs` relations with the same (src, dst) node
+types is the caller's responsibility, matching DGL's native host layer.
+
+- `feat`: float32 on an NPU, rank 1-8; the first axis is the gradient rows and
+  the remaining axes are flattened into the feature dim.
+- `idx` / `idx_etype`: same shape as `feat`, sharing one dtype (int32 or int64);
+  `idx` values must lie in `[0, out.size(0))` and are not bounds-checked.
+- `type`: relation id; the src node type for `copy_lhs`, the edge type for `copy_rhs`.
+- `out`: a pre-initialized (usually zero) accumulator of shape
+  `(M,) + feat.shape[1:]`, updated in place and returned; it must not alias any
+  input. When omitted, a zero tensor with `dim_size` rows is allocated.
+- arch22 only. No autograd (this operator is itself a backward stage), and no
+  float16/float64. `copy_lhs` and `copy_rhs` share one kernel and differ only in `type`.
+
+```python
+from ops_gnn import update_grad_minmax
+
+# dZ: output gradient of one relation; arg/arg_etype: forward max/min arg indices
+grad_in = torch.zeros(num_src_nodes, d, device="npu")
+update_grad_minmax(dZ, arg, arg_etype, src_ntype, grad_in)
+grad_in = update_grad_minmax(dZ, arg, arg_etype, src_ntype, dim_size=num_src_nodes)
+```
+
+Tests live in `test/update_grad_minmax/arch22/`.
+
 ### csr_row_wise_sampling_biased — Tag-bucketed Biased CSR Row Sampling
 
 ```python

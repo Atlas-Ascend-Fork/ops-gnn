@@ -2068,6 +2068,39 @@ copied = sddmm_csr(ptr, idx, lhs, None, op="copy_lhs", lhs_target="v")
 
 测试位于 `test/sddmm_csr/arch22/`。
 
+### update_grad_minmax — hetero max/min 反向的条件原子 scatter-add
+
+```python
+ops_gnn.update_grad_minmax(feat, idx, idx_etype, type, out=None, dim_size=None) -> Tensor
+```
+
+对应 DGL `UpdateGradMinMax_hetero` 的单关系原语：对 `feat` 的每个元素 `(r, c)`，
+当 `idx_etype[r, c] == type` 时执行 `out[idx[r, c], c] += feat[r, c]`（原子加）。
+典型用途是 hetero 图 SpMM `max`/`min` 归约的反向：把一个关系的输出梯度写回
+`type` 指定的节点/边类型的输入梯度。多关系遍历与 `copy_lhs` 的 (src, dst)
+ntype 去重由调用方负责，与 DGL 原生 host 层的分工一致。
+
+- `feat`：NPU 上的 float32，1~8 维；首维为梯度行，其余维展平为 feature_dim。
+- `idx` / `idx_etype`：与 `feat` 同形，dtype 必须一致（int32 或 int64）；
+  `idx` 取值必须落在 `[0, out.size(0))`，不做运行时边界检查。
+- `type`：关系 id；`copy_lhs` 时为 src ntype，`copy_rhs` 时为 etype。
+- `out`：预先初始化（通常为 0）的累加器，形状 `(M,) + feat.shape[1:]`，
+  原地累加并返回，不能与任何输入共享 storage；省略时按 `dim_size` 分配零张量。
+- 仅 arch22；不支持 autograd（该算子本身就是反向阶段）、float16/float64。
+- `copy_lhs` 与 `copy_rhs` 共用同一 kernel，仅 `type` 的取值不同。
+
+```python
+from ops_gnn import update_grad_minmax
+
+# dZ：某关系的输出梯度；arg/arg_etype：前向 max/min 产生的 argmax/argmin 与关系标记
+grad_in = torch.zeros(num_src_nodes, d, device="npu")
+update_grad_minmax(dZ, arg, arg_etype, src_ntype, grad_in)
+# 或者不预设 out，由 dim_size 分配零累加器
+grad_in = update_grad_minmax(dZ, arg, arg_etype, src_ntype, dim_size=num_src_nodes)
+```
+
+测试位于 `test/update_grad_minmax/arch22/`。
+
 ### csr_row_wise_sampling_biased — 按 tag 分桶的偏置 CSR 行采样
 
 ```python

@@ -55,6 +55,7 @@
 #include "spspmm/op_host/spspmm.h"
 #include "unified_spmm/op_host/unified_spmm.h"
 #include "segment_mm_backward_b/op_host/segment_mm_backward_b.h"
+#include "update_grad_minmax/op_host/update_grad_minmax.h"
 #else
 #include "gather_coo/op_host/gather_coo.h"
 #include "grid_cluster/op_host/grid_cluster.h"
@@ -490,6 +491,10 @@ void BindArch22(py::module_& m)
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
     m.attr("npu_arch") = "dav-2201";
     BindCsrOps(m);
+    m.def("update_grad_minmax", &opsgnn::update_grad_minmax, py::arg("feat"), py::arg("idx"),
+          py::arg("idx_etype"), py::arg("type"), py::arg("out"),
+          "Conditional atomic scatter-add for hetero max/min gradient update (NPU)",
+          py::call_guard<py::gil_scoped_release>());
     m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
           py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
           "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",
