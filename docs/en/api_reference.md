@@ -966,8 +966,8 @@ Converts sorted row indices to a CSR row pointer. Drop-in replacement for `torch
 - dtype must be `torch.long` (int64)
 - Non-contiguous inputs are supported
 - `ind` values must be in `[0, num_rows)`
-- <term>Ascend 950PR&950DT products</term>: Runs asynchronously on the current NPU stream; synchronize with `torch.npu.synchronize()` before reading results on host if needed.
-- <term>Atlas A3 products</term>, <term>Atlas A2 products</term>: Calls with non-empty `ind` include device synchronization.
+- <term>Ascend 950PR&950DT products</term>, <term>Atlas A3 products</term>, <term>Atlas A2 products</term>: Non-empty inputs are synchronously validated for bounds and non-decreasing order before computation is submitted, so the call is not fully asynchronous. On 950 the indices are copied to the host for validation.
+- The result kernel is then submitted on the current NPU stream. Completed validation does not imply a completed output; synchronize that stream before reading results on the host if needed. Empty inputs skip content validation and enqueue output zeroing on the current stream.
 
 **Example:**
 

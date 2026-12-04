@@ -16,7 +16,7 @@
 
 namespace opsgnn {
 
-// Launch AscendC kernel on the current NPU stream and return (async).
+// Validate non-empty input synchronously, then enqueue on the current NPU stream.
 torch::Tensor ind2ptr(torch::Tensor ind, int64_t M)
 {
     TORCH_CHECK(ind.dim() == 1, "ind2ptr: ind must be 1-D");

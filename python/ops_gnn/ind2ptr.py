@@ -49,13 +49,14 @@ def ind2ptr(ind: Tensor, num_rows: int) -> Tensor:
     Drop-in replacement for ``torch.ops.torch_sparse.ind2ptr(ind, M)`` on Ascend NPU.
     The second argument is the row count (historically named ``M`` in torch_sparse).
 
-    Ascend 950PR&950DT series products:
-    Launches asynchronously on the current NPU stream (same as pytorch_sparse CUDA).
-    Synchronize with ``torch.npu.synchronize()`` / ``torch.npu.current_stream().synchronize()``
-    before reading results on host if needed.
-
-    Calls with non-empty input on Atlas A3 series products and Atlas A2 series
-    products include device synchronization.
+    On Ascend 950PR/950DT and Atlas A2/A3, non-empty inputs are synchronously
+    validated for bounds and non-decreasing order before kernel submission.
+    On 950 this includes copying the indices to the host. The call therefore
+    blocks on input validation; it is not a fully asynchronous API.
+    The result kernel is then submitted on the current NPU stream. Validation
+    completing does not imply that the result is ready on the host; synchronize
+    that stream before reading results on the host if needed. Empty inputs skip
+    content validation and enqueue output zeroing on the current stream.
 
     Args:
         ind (Tensor): 1-D ``torch.long`` tensor of non-decreasing row indices on NPU.

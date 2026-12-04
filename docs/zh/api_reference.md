@@ -888,8 +888,8 @@ def ind2ptr(
 - dtype 为 `torch.long`（int64）
 - 支持非连续输入
 - `ind` 的取值范围为 `[0, num_rows)`
-- <term>Ascend 950PR&950DT系列产品</term>：在当前 NPU stream 上异步执行；如需在 Host 读取结果，请先 `torch.npu.synchronize()`。
-- <term>Atlas A3系列产品</term>、<term>Atlas A2系列产品</term>：`ind`非空时，调用包含设备同步。
+- <term>Ascend 950PR&950DT系列产品</term>、<term>Atlas A3系列产品</term>、<term>Atlas A2系列产品</term>：非空输入在提交计算前同步校验取值范围和非降序约束，因此调用不是纯异步；950 会将索引拷回 Host 完成校验。
+- 计算内核随后提交到当前 NPU stream。校验结束不代表输出已完成；如需在 Host 读取结果，请先同步该 stream。空输入跳过内容校验，在当前 stream 上提交输出清零。
 
 **使用示例：**
 

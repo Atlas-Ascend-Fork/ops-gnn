@@ -444,12 +444,11 @@ def test_ind2ptr_rejects_invalid_indices(ind, num_rows, match):
         ops_gnn.ind2ptr(row, num_rows)
 
 
-def test_ind2ptr_zero_rows_all_zero_contract():
+def test_ind2ptr_zero_rows_rejects_nonempty_input():
     _set_device()
     row = torch.tensor([0, 0, 0], dtype=torch.long, device='npu')
-    out = ops_gnn.ind2ptr(row, 0)
-    torch.npu.current_stream().synchronize()
-    assert_exact(out, torch.tensor([0], dtype=torch.long))
+    with pytest.raises(RuntimeError, match='out of range'):
+        ops_gnn.ind2ptr(row, 0)
 
 
 def _set_device(device_id=None):
@@ -459,7 +458,7 @@ def _set_device(device_id=None):
         torch.npu.set_device(device_id)
 
 
-def test_ind2ptr_async_default_stream():
+def test_ind2ptr_default_stream_order():
     _set_device()
     row = torch.tensor([2, 2, 4, 5, 5, 6], dtype=torch.long, device='npu')
     out = ops_gnn.ind2ptr(row, 8)
@@ -477,12 +476,27 @@ def test_ptr2ind_async_default_stream():
 
 def test_ind2ptr_custom_stream():
     _set_device()
-    row = torch.tensor([1, 2, 2], dtype=torch.long, device='npu')
     stream = torch.npu.Stream()
     with torch.npu.stream(stream):
+        row = torch.tensor([0, 1, 1], dtype=torch.long, device='npu') + 1
         out = ops_gnn.ind2ptr(row, 4)
+        counts = out[1:] - out[:-1]
     stream.synchronize()
-    assert_exact(out, ind2ptr_cpu(row.cpu(), 4))
+    assert_exact(out, torch.tensor([0, 0, 1, 3, 3], dtype=torch.long))
+    assert_exact(counts, torch.tensor([0, 1, 2, 0], dtype=torch.long))
+
+
+@pytest.mark.parametrize('shift', [-4, 4])
+def test_ind2ptr_validates_pending_stream_input(shift):
+    """Invalid values produced on the current stream must fail at the API call."""
+    _set_device()
+    stream = torch.npu.Stream()
+    with torch.npu.stream(stream):
+        row = torch.arange(3, dtype=torch.long, device='npu')
+        row.add_(shift)
+        with pytest.raises(RuntimeError, match='out of range'):
+            ops_gnn.ind2ptr(row, 4)
+    stream.synchronize()
 
 
 def test_ptr2ind_custom_stream():
@@ -495,14 +509,14 @@ def test_ptr2ind_custom_stream():
     assert_exact(out, ptr2ind_cpu(ptr.cpu(), 3))
 
 
-def test_ind2ptr_async_after_arange():
+def test_ind2ptr_stream_order_after_arange():
     """Preceding torch_npu op on same stream must be visible."""
     _set_device()
     num_rows = 128
     row = torch.arange(num_rows, dtype=torch.long, device='npu')
     out = ops_gnn.ind2ptr(row, num_rows)
     torch.npu.synchronize()
-    assert_exact(out, ind2ptr_cpu(row.cpu(), num_rows), msg='arange async')
+    assert_exact(out, ind2ptr_cpu(row.cpu(), num_rows), msg='arange stream order')
 
 
 @pytest.mark.parametrize("rows,edges", [
