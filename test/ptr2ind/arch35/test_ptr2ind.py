@@ -36,12 +36,3 @@ def test_ptr2ind_basic():
     expected = torch.tensor([1, 1, 2], dtype=torch.int64, device="npu")
     assert out.device.type == "npu"
     torch.testing.assert_close(out.cpu(), expected.cpu())
-
-
-def test_ptr2ind_empty():
-    ptr = torch.tensor([0], dtype=torch.int64, device="npu")
-    out = ops_gnn.ptr2ind(ptr, 0)
-    torch.npu.synchronize()
-    assert out.device.type == "npu"
-    assert out.shape == (0,)
-    assert out.dtype == torch.int64

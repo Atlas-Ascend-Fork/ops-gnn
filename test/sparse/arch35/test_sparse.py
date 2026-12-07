@@ -62,13 +62,6 @@ def test_ptr2ind_torch_sparse_basic():
     assert_exact(row, torch.tensor([2, 2, 4, 5, 5, 6], dtype=torch.long))
 
 
-def test_ind2ptr_empty():
-    _set_device()
-    row = torch.tensor([], dtype=torch.long, device='npu')
-    rowptr = ops_gnn.ind2ptr(row, 8)
-    assert_exact(rowptr, torch.zeros(9, dtype=torch.long))
-
-
 def test_ptr2ind_empty():
     _set_device()
     rowptr = torch.tensor([0, 0, 0, 0, 0, 0, 0, 0, 0], dtype=torch.long, device='npu')

@@ -10,6 +10,7 @@
 
 The copy_rhs interface receives edge features already stored in CSR order.
 """
+import __future__
 import ast
 import importlib
 import math
@@ -609,7 +610,8 @@ def host_reduce_messages():
         if isinstance(node, ast.FunctionDef) and node.name == "_reduce_messages"
     )
     namespace = {"torch": torch}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec",
+                 flags=__future__.annotations.compiler_flag), namespace)
     reduce_messages = namespace.get("_reduce_messages")
     assert callable(reduce_messages)
     return reduce_messages
@@ -751,17 +753,20 @@ def test_warm_nan_mutation(operators, path, reduce, alias):
     assert_result(result, path, ptr, idx, x, reduce)
 
 
-@pytest.mark.parametrize("path", PATHS)
-@pytest.mark.parametrize("field,message", [
+CSR_MUTATION_ERRORS = (
     ("endpoint", "indptr must start at zero and end at nnz"),
     ("range", "indptr values out of range"),
     ("order", "indptr must be non-decreasing"),
     ("index", "indices out of range"),
+)
+
+
+@pytest.mark.parametrize("path,field,message", [
+    (path, field, message) for path in PATHS
+    for field, message in (CSR_MUTATION_ERRORS[:-1] if path == "copy_rhs" else CSR_MUTATION_ERRORS)
 ])
 @pytest.mark.parametrize("alias", [False, True], ids=["inplace", "data_alias"])
 def test_warm_csr_mutation(operators, path, field, message, alias):
-    if path == "copy_rhs" and field == "index":
-        pytest.skip("copy_rhs does not dereference source index values")
     ptr, idx, x = inputs(path)
     for _ in range(3):
         invoke(operators, path, ptr, idx, x, "sum")
@@ -926,12 +931,12 @@ def test_warm_nan_alias_mutation(operators, path, alias_kind):
         assert_result(result, path, ptr, idx, x, "max")
 
 
-@pytest.mark.parametrize("path", PATHS)
-@pytest.mark.parametrize("field", ["pointer", "index"])
+@pytest.mark.parametrize("path,field", [
+    (path, field) for path in PATHS
+    for field in (("pointer",) if path == "copy_rhs" else ("pointer", "index"))
+])
 @pytest.mark.parametrize("alias_kind", ["view", "storage"])
 def test_warm_csr_alias_mutation(operators, path, field, alias_kind):
-    if path == "copy_rhs" and field == "index":
-        pytest.skip("copy_rhs does not dereference source index values")
     ptr, idx, x = inputs(path)
     alias = proof_alias(ptr if field == "pointer" else idx, alias_kind)
     for _ in range(3):

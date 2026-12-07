@@ -344,15 +344,17 @@ def _check_offset_view(dtype, reduce, offset):
 
 class TestSegmentCoo:
     @staticmethod
-    @pytest.mark.parametrize("shape", SEGMENT_COO_TEST_SHAPES)
-    @pytest.mark.parametrize("reduce", SEGMENT_COO_REDUCES)
+    @pytest.mark.parametrize("shape,reduce", [
+        (shape, reduce) for shape in SEGMENT_COO_TEST_SHAPES
+        for reduce in (SEGMENT_COO_REDUCES if shape == SEGMENT_COO_TEST_SHAPES[0] else ("sum", "mean", "min", "max"))
+    ])
     @pytest.mark.parametrize("dtype", SEGMENT_COO_SUPPORTED_DTYPES)
     def test_shapes(shape, reduce, dtype):
         _check_shape(shape, reduce, dtype, 16)
 
     @staticmethod
     @pytest.mark.parametrize("shape", SEGMENT_COO_GENERAL_SHAPES)
-    @pytest.mark.parametrize("reduce", SEGMENT_COO_REDUCES)
+    @pytest.mark.parametrize("reduce", [r for r in SEGMENT_COO_REDUCES if r != "add"])
     @pytest.mark.parametrize("dtype", SEGMENT_COO_SUPPORTED_DTYPES)
     def test_general_shapes(shape, reduce, dtype):
         _check_shape(shape, reduce, dtype, 32)

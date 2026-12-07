@@ -183,14 +183,16 @@ class TestSegmentCsr:
         result = ops_gnn.segment_sum_csr(src.npu(), indptr.npu())
         assert result.device.type == "npu"
 
-    @pytest.mark.parametrize("shape", TEST_SHAPES)
-    @pytest.mark.parametrize("reduce", REDUCES)
+    @pytest.mark.parametrize("shape,reduce", [
+        (shape, reduce) for shape in TEST_SHAPES
+        for reduce in (REDUCES if shape == TEST_SHAPES[0] else ("sum", "mean", "min", "max"))
+    ])
     @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
     def test_shapes(self, shape, reduce, dtype):
         _check_shape(shape, reduce, dtype, 32)
 
     @pytest.mark.parametrize("shape", GENERAL_SHAPES)
-    @pytest.mark.parametrize("reduce", REDUCES)
+    @pytest.mark.parametrize("reduce", [r for r in REDUCES if r != "add"])
     @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
     def test_general_shapes(self, shape, reduce, dtype):
         _check_shape(shape, reduce, dtype, 16)

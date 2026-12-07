@@ -208,7 +208,7 @@ def api_fixture():
     importlib.import_module("torch_npu")
     api_module = importlib.import_module("ops_gnn")
     native = importlib.import_module("ops_gnn._pybind")
-    torch.npu.set_device(int(os.getenv("NPU_DEVICE_ID", "3")))
+    torch.npu.set_device(int(os.getenv("NPU_DEVICE_ID", "0")))
     assert native.npu_arch == "dav-2201"
     assert api_module.native_available()
     return api_module
@@ -247,12 +247,14 @@ def _sample(case, dtype):
     return src, index, dim, buckets
 
 
-@pytest.mark.parametrize("case", CASES)
+@pytest.mark.parametrize("case,generic", [
+    *((case, False) for case in CASES),
+    (CASES[0], True),
+])
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("reduce", REDUCES)
-@pytest.mark.parametrize("generic", (False, True))
 def test_public_matrix(api, case, dtype, reduce, generic):
-    """Compare generic and dedicated APIs across shapes, dtypes and reductions."""
+    """Sweep dedicated shapes and check generic dispatch for every dtype/reduce."""
     src, index, dim, buckets = _sample(case, dtype)
     settings = SimpleNamespace(dim=dim, dim_size=buckets, out=None, reduce=reduce, generic=generic)
     expected = _invoke(GOLDEN, src, index, settings)
@@ -1359,7 +1361,7 @@ def _main():
         sys.meta_path.insert(0, _RejectCpuExtension())
     importlib.import_module("torch_npu")
     api_module = importlib.import_module("ops_gnn")
-    torch.npu.set_device(int(os.getenv("NPU_DEVICE_ID", "3")))
+    torch.npu.set_device(int(os.getenv("NPU_DEVICE_ID", "0")))
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.reject_torch_scatter:
         _dependency_probe(api_module)

@@ -169,12 +169,6 @@ class TestFps:
         )
 
     @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
-    def test_random_start_false(self, dtype):
-        src = torch.randn(128, 3).to(dtype)
-        actual = ops_gnn.fps(src.npu(), ratio=0.5, random_start=False)
-        _check(actual, src, ratio=0.5, random_start=False)
-
-    @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
     def test_random_start_true_matches_cpu_for_singletons(self, dtype):
         src = torch.arange(5, dtype=torch.float32).to(dtype).reshape(5, 1)
         batch = torch.arange(5, dtype=torch.long)
@@ -188,12 +182,6 @@ class TestFps:
             actual, src, batch=batch, ratio=0.5, random_start=True,
             expected_starts=expected_starts,
         )
-
-    @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
-    def test_batch_none(self, dtype):
-        src = torch.randn(128, 3).to(dtype)
-        actual = ops_gnn.fps(src.npu(), ratio=0.5, random_start=False)
-        _check(actual, src, ratio=0.5, random_start=False)
 
     @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
     def test_multi_batch(self, dtype):

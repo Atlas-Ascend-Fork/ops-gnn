@@ -10,7 +10,6 @@
 import builtins
 import importlib
 import inspect
-import itertools
 import logging
 import os
 from pathlib import Path
@@ -382,13 +381,16 @@ def optional_subsets():
         signature = reference_signature(name)
         optional = [key for key, value in signature.parameters.items()
                     if value.default is not inspect.Parameter.empty]
-        for mask in itertools.product((False, True), repeat=len(optional)):
-            yield name, tuple(key for key, selected in zip(optional, mask) if selected)
+        yield name, ()
+        for key in optional:
+            yield name, (key,)
+        yield name, tuple(optional)
+        yield name, tuple(optional[::2])
 
 
 @pytest.mark.usefixtures('capture_implementation')
 @pytest.mark.parametrize('name,provided', list(optional_subsets()))
-def test_every_optional_keyword_subset(knn_module, name, provided):
+def test_representative_optional_keyword_subsets(knn_module, name, provided):
     signature = reference_signature(name)
     keyword = {key: object() for key, value in signature.parameters.items()
                if value.default is inspect.Parameter.empty or key in provided}

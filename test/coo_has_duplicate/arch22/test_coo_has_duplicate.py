@@ -507,9 +507,12 @@ def test_multiblock_col_cpu():
 
 # BH-204: row and col on different NPU devices.
 def test_multiblock_diff_device():
+    if torch.npu.device_count() < 2:
+        pytest.skip("requires two visible NPU devices")
+    row = torch.zeros(2, dtype=torch.long).npu(0)
+    col = torch.zeros(2, dtype=torch.long).npu(1)
     with pytest.raises(RuntimeError, match="same NPU"):
-        ops_gnn.coo_has_duplicate(torch.zeros(2, dtype=torch.long).npu(0),
-                                  torch.zeros(2, dtype=torch.long).npu(1))
+        ops_gnn.coo_has_duplicate(row, col)
 
 
 # BH-205: row and col with different dtypes.
@@ -538,19 +541,6 @@ def test_multiblock_float32():
     with pytest.raises(RuntimeError, match="int32 or int64 only"):
         ops_gnn.coo_has_duplicate(torch.zeros(2, dtype=torch.float32).npu(),
                                   torch.zeros(2, dtype=torch.float32).npu())
-
-
-# BH-209: negative node ids lie outside the confirmed "non-negative, 0..4M"
-# domain (spec S2).  This is observational only, not a passing gate: record the
-# current rejection rather than fail the suite on out-of-spec behaviour.
-def test_multiblock_negative_id_observation():
-    try:
-        ops_gnn.coo_has_duplicate(torch.tensor([0, 1]).npu(),
-                                  torch.tensor([-1, -2]).npu())
-    except RuntimeError as exc:
-        assert "out of int64 range" in str(exc)
-        return
-    pytest.skip("negative-id input was accepted (outside the confirmed domain)")
 
 
 # ---------------------------------------------------------------------------

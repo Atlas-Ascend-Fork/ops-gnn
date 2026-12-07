@@ -29,9 +29,9 @@ DTYPES = [torch.float16, torch.float32, torch.bfloat16, torch.int8,
           torch.uint8, torch.int16, torch.int32]
 
 
-def check(pos, size, start=None, end=None):
+def check(pos, size, start=None, end=None, *, check_upstream=True):
     expected = grid_cluster_cpu(pos, size, start, end)
-    if torch_cluster is not None and pos.size(0):
+    if check_upstream and torch_cluster is not None and pos.size(0):
         assert torch.equal(expected, torch_cluster.grid_cluster(pos, size, start, end))
     if DEVICE == "cpu":
         return expected
@@ -171,7 +171,10 @@ def test_out_of_range_quotient_returns_int64_min(dims, axis):
     pos = torch.zeros((quotients.numel(), dims), dtype=torch.float32)
     pos[:, axis] = quotients
     bounds = torch.zeros(dims, dtype=torch.float32)
-    check(pos, torch.ones_like(bounds), bounds, bounds)
+    actual = check(pos, torch.ones_like(bounds), bounds, bounds, check_upstream=False)
+    expected = torch.tensor([torch.iinfo(torch.int64).min] * 3
+                            + [int(just_below_upper.item())], dtype=torch.int64)
+    assert torch.equal(actual.cpu(), expected)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)

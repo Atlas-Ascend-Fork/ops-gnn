@@ -71,8 +71,9 @@ def test_arch22_index_exports():
         assert callable(getattr(ops_gnn, name))
 
 
-def test_arch22_index_optional_dependency():
+def test_index_optional_dependency():
     import ops_gnn
+    from ops_gnn._pybind import npu_arch
 
     if 'bspmm' not in ops_gnn.__all__:
         return
@@ -106,7 +107,10 @@ ind = torch.tensor([0, 0, 2], dtype=torch.int64, device='npu')
 ptr = ops_gnn.ind2ptr(ind, 3)
 torch.testing.assert_close(ptr.cpu(), torch.tensor([0, 2, 2, 3]))
 torch.testing.assert_close(ops_gnn.ptr2ind(ptr, 3), ind)
-assert registration() == before
+if sys.argv[2] == 'dav-2201' or sys.argv[1] == 'absent':
+    assert registration() == before
+else:
+    assert registration() == {'ind2ptr': True, 'ptr2ind': True}
 if sys.argv[1] == 'absent':
     assert 'torch_sparse' not in sys.modules
 '''
@@ -114,7 +118,7 @@ if sys.argv[1] == 'absent':
     if importlib.util.find_spec('torch_sparse') is not None:
         modes.append('present')
     for mode in modes:
-        subprocess.run([sys.executable, '-c', source, mode],
+        subprocess.run([sys.executable, '-c', source, mode, npu_arch],
                        check=True, timeout=120)
 
 
