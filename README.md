@@ -185,6 +185,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 |------|------|----------|----------|
 | `gather_coo` | 按有序 COO 索引扩展源行 | NPU | [gather_coo — COO 行扩展](docs/zh/api_reference.md#gather_coo--coo-行扩展) |
 | `gather_csr` | 按 CSR 指针展开 segment 特征 | NPU | [gather_csr - CSR 分段展开](docs/zh/api_reference.md#gather_csr---csr-分段展开) |
+| `index_select` / `index_select_scalar` | 扁平张量按索引取值（对齐 DGL `aten::IndexSelect`） | NPU（A2/A3，arch22） | [index_select — 扁平张量按索引取值](docs/zh/api_reference.md#index_select--扁平张量按索引取值) |
 | `segment_mm` | 分段矩阵乘：`a` 的行按 `seglen_a` 分块后与 `b[r]` 相乘 | NPU（A2/A3，arch22） | [segment_mm — 分段矩阵乘](docs/zh/api_reference.md#segment_mm--分段矩阵乘) |
 | `gather_mm_scatter` | 按 `idx_c` 散射累加的 Gather 矩阵乘 | NPU（A2/A3，arch22） | [gather_mm_scatter — Gather 矩阵乘散射累加](docs/zh/api_reference.md#gather_mm_scatter--gather-矩阵乘散射累加) |
 | `disjoint_union_coo` | 多个 COO 按累积偏移合并（对齐 DGL `DisjointUnionCoo`） | NPU（A2/A3 arch22、950 arch35） | [disjoint_union_coo — 多个 COO 合并](docs/zh/api_reference.md) |

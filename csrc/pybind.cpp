@@ -46,6 +46,7 @@
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
+#include "index_select/op_host/index_select.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
 #include "segment_mm/op_host/segment_mm.h"
 #include "spadd/op_host/spadd.h"
@@ -547,6 +548,11 @@ void BindArch22(py::module_& m)
     m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
           py::arg("op"), "Binary elementwise (array vs scalar) compare to 0/1 on NPU",
           py::call_guard<py::gil_scoped_release>());
+    m.def("index_select", &opsgnn::index_select, py::arg("src"), py::arg("index"),
+          "Gather elements by index along a flattened dimension-0 (NPU)",
+          py::call_guard<py::gil_scoped_release>());
+    m.def("index_select_scalar", &opsgnn::index_select_scalar, py::arg("src"), py::arg("index"),
+          "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
     BindArch22Sampling(m);
     BindArch22SpmmFamily(m);
     BindSpmmCsrHetero(m);

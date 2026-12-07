@@ -1037,6 +1037,67 @@ result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
 
 ---
 
+### index_select — Gather a Flat Tensor by Index
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def index_select(
+    src: Tensor,
+    index: Tensor,
+) -> Tensor:
+
+def index_select_scalar(
+    src: Tensor,
+    index: int,
+) -> Union[int, float]:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| src | Tensor | Input | NPU tensor with `src.shape[0] == src.numel()` (e.g. `(5,)` or `(5, 1)`); dtype int32/int64/float32/float64 |
+| index | Tensor | Input | 1-D NPU `torch.int32` or `torch.int64` indices |
+| index (int) | int | Input | Scalar index for `index_select_scalar` in `[0, src.numel())` |
+
+**Returns:**
+
+`index_select` returns a 1-D NPU tensor of shape `index.shape` with the dtype of `src`, equal to `src.reshape(-1)[index]`. `index_select_scalar` returns the corresponding Python scalar.
+
+**Description:**
+
+Ported from DGL's `aten::IndexSelect`: gathers arbitrary indices from a flat tensor. It performs a raw element copy only and has no backward implementation.
+
+**Notes:**
+
+- The first dimension of `src` must equal its element count; any such shape is accepted (e.g. `(n,)`, `(n, 1)`)
+- The host validates every `index` against `[0, src.numel())`; out-of-range values (including negative ones) raise an error before the kernel is launched
+- An empty `index` returns an empty tensor without launching the kernel; a non-empty `index` requires a non-empty `src`
+- Non-contiguous `src/index` are supported; the kernel runs on the current PyTorch NPU stream and never creates or synchronizes a private ACL stream
+- `index_select_scalar` performs a single-element device-to-host copy and therefore synchronizes
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+src = torch.tensor([10, 20, 30, 40], dtype=torch.float32, device='npu')
+out = ops_gnn.index_select(src, torch.tensor([3, 0, 0], device='npu'))
+# tensor([40., 10., 10.], device='npu:0')
+
+value = ops_gnn.index_select_scalar(src, 2)  # 30.0
+```
+
+---
+
 ### ptr2ind — CSR Row Pointer to Row Indices
 
 **Supported products:**

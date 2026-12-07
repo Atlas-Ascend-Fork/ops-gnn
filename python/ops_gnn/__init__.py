@@ -65,6 +65,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .csr_transpose import csr_transpose
     from .index_sort import index_sort
     from .ind2ptr import ind2ptr
+    from .index_select import index_select, index_select_scalar
     from .ptr2ind import ptr2ind
     from .sort_edge_index import sort_edge_index
     from .scatter import (
@@ -122,6 +123,8 @@ if _pybind.npu_arch == 'dav-2201':
         'csr_transpose',
         'index_sort',
         'ind2ptr',
+        'index_select',
+        'index_select_scalar',
         'ptr2ind',
         'sort_edge_index',
         'native_available', 'scatter', 'scatter_sum', 'scatter_add',

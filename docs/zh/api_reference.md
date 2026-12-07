@@ -959,6 +959,67 @@ result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
 
 ---
 
+### index_select — 扁平张量按索引取值
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def index_select(
+    src: Tensor,
+    index: Tensor,
+) -> Tensor:
+
+def index_select_scalar(
+    src: Tensor,
+    index: int,
+) -> Union[int, float]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| src | Tensor | 输入 | NPU 张量，须满足 `src.shape[0] == src.numel()`（如 `(5,)` 或 `(5, 1)`）；dtype 为 int32/int64/float32/float64 |
+| index | Tensor | 输入 | 1-D NPU `torch.int32` 或 `torch.int64` 索引 |
+| index (int) | int | 输入 | `index_select_scalar` 的标量索引，取值 `[0, src.numel())` |
+
+**返回值说明：**
+
+`index_select` 返回 1-D NPU 张量，形状为 `index.shape`，dtype 与 `src` 相同，等价于 `src.reshape(-1)[index]`。`index_select_scalar` 返回对应的 Python 标量。
+
+**功能说明：**
+
+迁移自 DGL 的 `aten::IndexSelect`，用于按任意索引从扁平张量中取值。算子只实现前向原始位拷贝，不提供反向实现。
+
+**注意事项：**
+
+- `src` 的首维必须等于元素总数；满足该约束的形状均可（如 `(n,)`、`(n, 1)`）
+- host 侧会校验所有 `index` 落在 `[0, src.numel())` 内，越界（含负数）直接抛出错误，不会启动 kernel
+- 空 `index` 直接返回空张量，不启动 kernel；`index` 非空时 `src` 不能为空
+- 支持非连续 `src/index`；使用当前 PyTorch NPU stream，不创建或同步私有 ACL stream
+- `index_select_scalar` 为单元素 device-to-host 拷贝，调用同步
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+src = torch.tensor([10, 20, 30, 40], dtype=torch.float32, device='npu')
+out = ops_gnn.index_select(src, torch.tensor([3, 0, 0], device='npu'))
+# tensor([40., 10., 10.], device='npu:0')
+
+value = ops_gnn.index_select_scalar(src, 2)  # 30.0
+```
+
+---
+
 ### ptr2ind — CSR 行指针转行索引
 
 **产品支持情况：**

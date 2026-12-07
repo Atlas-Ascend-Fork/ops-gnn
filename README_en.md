@@ -186,6 +186,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 |----------|-------------|----------------|---------------|
 | `gather_coo` | Expand source rows by sorted COO indices | NPU | [gather_coo — COO Row Expansion](docs/en/api_reference.md#gather_coo--coo-row-expansion) |
 | `gather_csr` | Expands segment features using CSR pointers | NPU | [gather_csr - CSR Segment Expansion](docs/en/api_reference.md#gather_csr---csr-segment-expansion) |
+| `index_select` / `index_select_scalar` | Gather elements of a flat tensor by index (DGL `aten::IndexSelect` parity) | NPU (A2/A3, arch22) | [index_select — Gather a Flat Tensor by Index](docs/en/api_reference.md#index_select--gather-a-flat-tensor-by-index) |
 | `segment_mm` | Segmented matmul: row blocks of `a` times the matching `b[r]` | NPU (A2/A3, arch22) | [segment_mm — Segmented Matmul](docs/en/api_reference.md#segment_mm--segmented-matmul) |
 | `gather_mm_scatter` | Gather matmul accumulated into `idx_c` targets | NPU (A2/A3, arch22) | [gather_mm_scatter — Gather Matmul with Scatter Accumulation](docs/en/api_reference.md#gather_mm_scatter--gather-matmul-with-scatter-accumulation) |
 | `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3 arch22, 950 arch35) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
