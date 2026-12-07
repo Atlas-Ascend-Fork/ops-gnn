@@ -74,7 +74,7 @@ def coalesce(
             f"unsupported reduce '{reduce}'; expected one of {sorted(_REDUCE_CODES)}"
         )
     if num_nodes is not None:
-        if not isinstance(num_nodes, int):
+        if isinstance(num_nodes, bool) or not isinstance(num_nodes, int):
             raise TypeError("num_nodes must be an integer or None")
         if num_nodes < 0:
             raise ValueError("num_nodes must be non-negative")

@@ -323,8 +323,9 @@ def test_rejects_bad_num_nodes(npu_api):
         npu_api(_valid_edges(), None, num_nodes=-1)
     with pytest.raises(ValueError):
         npu_api(_valid_edges(), None, num_nodes=2**32)
-    with pytest.raises(TypeError):
-        npu_api(_valid_edges(), None, num_nodes=1.5)
+    for bad_num_nodes in (1.5, True, False):
+        with pytest.raises(TypeError):
+            npu_api(_valid_edges(), None, num_nodes=bad_num_nodes)
 
 
 def test_rejects_endpoint_key_collision(npu_api):
