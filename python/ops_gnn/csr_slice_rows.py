@@ -30,7 +30,8 @@ def csr_slice_rows(
     * ``rows``: concatenate the listed rows in the given order. Ids may repeat,
       be unsorted, or fall outside ``[0, num_rows)`` (those contribute nothing).
     * ``start`` / ``end``: a contiguous range ``[start, end)``; the boundary array
-      is shifted and ``indices``/``data`` are zero-copy views of the input.
+      is shifted and ``indices`` and any supplied ``data`` are sliced after
+      making them contiguous.
 
     Parameters
     ----------
@@ -59,8 +60,8 @@ def csr_slice_rows(
     The row-list form runs on a single AI core: a prefix pass builds the boundary
     array, the total entry count is read back once, and a second pass fills the
     exactly sized output (a repeated row contributes its entries again). The range
-    form only shifts the boundaries on device; the other two arrays are views and
-    involve no copy.
+    form shifts the boundaries on device. Slices share storage with contiguous
+    inputs; non-contiguous inputs are copied first.
     """
     if rows is not None:
         if start is not None or end is not None:

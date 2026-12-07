@@ -1757,7 +1757,7 @@ import ops_gnn
 indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
 indices = torch.tensor([0, 3, 1, 2, 4, 0, 1, 2, 3], dtype=torch.int64, device="npu")
 
-# contiguous range: indices/data are zero-copy views of the input
+# contiguous range: out_indices is a view; out_data contains generated global edge IDs [2, 3, 4]
 out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
     indptr, indices, start=1, end=3)
 
@@ -1771,8 +1771,9 @@ out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
 - int32/int64 indices only; `indptr`/`indices`/`rows`/`data` share one dtype and device.
 - The row-list form builds the boundary prefix sum on a single core and reads the
   total entry count back once to trim the output; out-of-range ids act as empty rows.
-- The range form only shifts the boundaries on device; `indices`/`data` are views
-  and involve no copy.
+- The range form shifts the boundaries on device. It slices `indices` and any
+  supplied `data` after making them contiguous, sharing storage with contiguous
+  inputs. If `data` is omitted, the result contains generated global edge IDs.
 - Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
 
 ---

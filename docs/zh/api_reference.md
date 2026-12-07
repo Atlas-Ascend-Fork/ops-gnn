@@ -1646,7 +1646,7 @@ import ops_gnn
 indptr = torch.tensor([0, 2, 2, 5, 9], dtype=torch.int64, device="npu")
 indices = torch.tensor([0, 3, 1, 2, 4, 0, 1, 2, 3], dtype=torch.int64, device="npu")
 
-# 连续区间：indices/data 为原数组的零拷贝视图
+# 连续区间：out_indices 为视图，out_data 为生成的全局边 ID `[2, 3, 4]`
 out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
     indptr, indices, start=1, end=3)
 
@@ -1659,7 +1659,8 @@ out_indptr, out_indices, out_data = ops_gnn.csr_slice_rows(
 
 - 仅 int32/int64 索引；`indptr`/`indices`/`rows`/`data` 必须同 dtype、同 NPU 设备。
 - 行列表形式在单核上顺序构建边界前缀和，并读回一次总元素数用于裁剪输出；越界行按空行处理。
-- 区间形式只在设备上平移边界数组，`indices`/`data` 是原数组视图，不拷贝。
+- 区间形式在设备上平移边界数组，并对 `indices` 和传入的 `data` 取切片。
+  连续输入直接返回视图，非连续输入先转为连续张量。省略 `data` 时生成全局边 ID。
 - 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
 
 ---

@@ -23,7 +23,7 @@ namespace opsgnn {
 // both are 1-D int32/int64 tensors on the NPU with the same dtype. `data`, when
 // given, holds one value per stored entry with the same dtype. The result is a
 // CSR of (end - start) rows whose boundary array is shifted by indptr[start];
-// `indices`/`data` are zero-copy views of the input.
+// `indices` and supplied `data` are sliced after making them contiguous.
 //
 // Returns `(indptr, indices, data)`; without an input `data` the output data is
 // the global edge id of every entry (the same convention as coo_to_csr).
