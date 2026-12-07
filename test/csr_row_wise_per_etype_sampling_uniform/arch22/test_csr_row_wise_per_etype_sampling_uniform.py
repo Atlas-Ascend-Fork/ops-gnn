@@ -190,3 +190,15 @@ def test_dtype_mismatch_rejected(op):
     rows = torch.tensor([0], dtype=torch.int64)
     with pytest.raises((ValueError, RuntimeError)):
         op(row.npu(), col.npu(), rows.npu(), offsets, [2, 2, 2], seed=1)
+
+
+def test_non_integer_entries_rejected(op):
+    row, col, _, offsets = make_coo()
+    rows = torch.tensor([0], dtype=torch.int32)
+    row_npu, col_npu, rows_npu = row.npu(), col.npu(), rows.npu()
+    for bad_offsets in ([0.0] + offsets[1:], [None] + offsets[1:], [True] + offsets[1:]):
+        with pytest.raises(TypeError):
+            op(row_npu, col_npu, rows_npu, bad_offsets, 2, seed=1)
+    for bad_samples in ([1.5, 2, 2], [False, 2, 2], ["2", 2, 2], [2, 0.0, 3]):
+        with pytest.raises(TypeError):
+            op(row_npu, col_npu, rows_npu, offsets, bad_samples, seed=1)
