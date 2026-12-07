@@ -427,3 +427,23 @@ def test_reference_issue_example():
         dst_ptr=torch.tensor([0, 2, 3]), node_ptr=torch.tensor([0, 2, 3]),
         rel_src_type=torch.tensor([0, 1]), x=x, op="copy_lhs", reduce="sum")
     check_close(expected, torch.tensor([[1.0], [2.0], [6.0]]), 0, 0)
+
+
+def test_relation_list_rejects_non_integer_types(api):
+    case = _make_case(relations=2, node_counts=(4, 3), seed=53)
+    rel = case["rel_ptr"].tolist()
+    dst = case["dst_ptr"].tolist()
+    indptr = case["indptr"].npu()
+    indices = case["indices"].npu()
+    indptr_list = [indptr[dst[r] + r:dst[r + 1] + r + 1] for r in range(2)]
+    indices_list = [indices[rel[r]:rel[r + 1]] for r in range(2)]
+    x_list = [case["x"][:4].npu(), case["x"][4:].npu()]
+    for bad_types in ([True, 1], [False, 1], [0.0, 1], ["0", 1], [None, 1]):
+        with pytest.raises(TypeError):
+            api.spmm_csr_hetero_list(
+                indptr_list, indices_list, x_list, src_types=bad_types,
+                dst_types=[0, 1])
+        with pytest.raises(TypeError):
+            api.spmm_csr_hetero_list(
+                indptr_list, indices_list, x_list, src_types=[0, 1],
+                dst_types=bad_types)

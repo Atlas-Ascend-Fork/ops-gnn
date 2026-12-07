@@ -14,6 +14,7 @@ type offset ``node_ptr[rel_src_type[r]]`` is applied by the kernel. The public
 output is the concatenation of the relations, ``out[dst_ptr[r]:dst_ptr[r + 1]]``
 holding relation ``r``.
 """
+import operator
 from typing import List, NamedTuple, Optional, Sequence
 
 import torch
@@ -157,6 +158,16 @@ class _RelationLayout(NamedTuple):
     src_types: List[int]
 
 
+def _as_index(name: str, value) -> int:
+    if isinstance(value, bool):
+        raise TypeError(f"spmm_csr_hetero_list: {name} entries must be int")
+    try:
+        return operator.index(value)
+    except TypeError:
+        raise TypeError(
+            f"spmm_csr_hetero_list: {name} entries must be int") from None
+
+
 def _relation_layout(indptr_list, indices_list, src_types, dst_types,
                      op) -> _RelationLayout:
     """Validate the per-relation lists and derive their concatenation layout."""
@@ -165,8 +176,8 @@ def _relation_layout(indptr_list, indices_list, src_types, dst_types,
         raise RuntimeError("spmm_csr_hetero_list requires at least one relation")
     if len(indices_list) != relations:
         raise RuntimeError("indices_list must have one entry per relation")
-    src_types = [int(value) for value in src_types]
-    dst_types = [int(value) for value in dst_types]
+    src_types = [_as_index("src_types", value) for value in src_types]
+    dst_types = [_as_index("dst_types", value) for value in dst_types]
     if len(src_types) != relations or len(dst_types) != relations:
         raise RuntimeError("src_types and dst_types must have one entry per relation")
     if op not in ("copy_lhs", "copy_rhs"):
