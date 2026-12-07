@@ -3630,3 +3630,45 @@ Equal seeds do not imply equal random sequences across backends. Single-neighbor
 - Public Host/Kernel C++ interfaces use `opsgnn`. The utility walk parameters are named `TorchSparseRandomWalkLaunchParams`, distinct from the existing node2vec operator's parameter type. Dispatcher namespaces remain independent of C++ namespaces.
 - The compatibility frontend resides in `python/ops_gnn/torch_sparse_utils.py`. Dispatcher registration retains the `torch_sparse` and auxiliary `ops_gnn` interfaces without CPU compute fallback.
 - Kernels allocate no algorithm workspace. Random inputs, outputs, contiguous copies and SparseTensor frontend temporaries still consume memory; the complete call is not a zero-extra-memory operation.
+
+
+### csrmm — Sparse-Sparse CSR Matrix Product (aligned with DGL `CSRMM`)
+
+```python
+ops_gnn.csrmm(
+    a_indptr, a_indices, a_weights, b_indptr, b_indices, b_weights,
+    num_cols=None, a_eids=None, b_eids=None
+) -> Tuple[Tensor, Tensor, Tensor]
+```
+
+Computes `C = A @ B` for `A` an `(m, k)` CSR matrix and `B` a `(k, n)` CSR matrix.
+The output sparsity is the structural union of the B columns reached through A's
+entries (explicit zeros preserved), and each row's column indices are sorted
+ascending, matching DGL `CSRMM` semantics.
+
+- `a_indptr` / `a_indices` / `b_indptr` / `b_indices`: one-dimensional `int32` or
+  `int64` tensors on the same NPU; all four must share one dtype. `a_indptr` has
+  length `m+1` and `b_indptr` has length `k+1`.
+- `a_weights` / `b_weights`: one-dimensional `float16`/`float32` values, one per
+  index entry, with the same dtype. FP16 accumulates in float32 and rounds back
+  to FP16 once at the end.
+- `num_cols`: number of columns of B (`n`). Defaults to `max(b_indices) + 1`.
+- `a_eids` / `b_eids`: optional edge-id arrays (DGL `A.data` / `B.data`). When
+  given, the weights are interpreted as eid-indexed and reordered into CSR
+  order before the kernel runs.
+
+Returns `(c_indptr, c_indices, c_weights)`; the index tensors keep the input
+index dtype and `c_weights` keeps the input weight dtype.
+
+Raises `RuntimeError` when a row's referenced B slice exceeds the UB budget; no
+CPU fallback is provided. Autograd, batching and hetero graphs are not
+supported; use DGL's native path for those cases.
+
+```python
+from ops_gnn import csrmm
+
+c_indptr, c_indices, c_weights = csrmm(
+    a_indptr, a_indices, a_weights, b_indptr, b_indices, b_weights, num_cols=n)
+```
+
+Tests live in `test/csrmm/arch22/`.

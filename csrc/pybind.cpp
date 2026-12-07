@@ -41,6 +41,7 @@
 #include "csr_row_wise_per_etype_sampling_uniform/op_host/csr_row_wise_per_etype_sampling_uniform.h"
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "csr_transpose/op_host/csr_transpose.h"
+#include "csrmm/op_host/csrmm.h"
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
 #include "gather_mm/op_host/gather_mm.h"
@@ -486,15 +487,10 @@ void BindSamplingFamily(py::module_& m)
     BindCooHasDuplicate(m);
 }
 
-void BindArch22(py::module_& m)
+// Matrix-multiply family bindings kept out of BindArch22 so that function
+// stays within the oversized-function limit.
+void BindArch22Matmul(py::module_& m)
 {
-    ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
-    m.attr("npu_arch") = "dav-2201";
-    BindCsrOps(m);
-    m.def("update_grad_minmax", &opsgnn::update_grad_minmax, py::arg("feat"), py::arg("idx"),
-          py::arg("idx_etype"), py::arg("type"), py::arg("out"),
-          "Conditional atomic scatter-add for hetero max/min gradient update (NPU)",
-          py::call_guard<py::gil_scoped_release>());
     m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
           py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
           "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",
@@ -510,6 +506,30 @@ void BindArch22(py::module_& m)
           py::arg("num_c") = py::none(), py::arg("out") = py::none(),
           "GatherMMScatter: scatter-accumulate gathered matmuls on Ascend NPU",
           py::call_guard<py::gil_scoped_release>());
+    m.def("csrmm",
+          [](const torch::Tensor &aIndptr, const torch::Tensor &aIndices, const torch::Tensor &aWeights,
+             const torch::Tensor &bIndptr, const torch::Tensor &bIndices, const torch::Tensor &bWeights,
+             std::optional<int64_t> numCols) {
+              auto result = opsgnn::Csrmm(aIndptr, aIndices, aWeights, bIndptr, bIndices, bWeights,
+                                          numCols);
+              return py::make_tuple(result[0], result[1], result[2]);
+          },
+          py::arg("a_indptr"), py::arg("a_indices"), py::arg("a_weights"),
+          py::arg("b_indptr"), py::arg("b_indices"), py::arg("b_weights"),
+          py::arg("num_cols") = py::none(),
+          "Sparse-sparse CSR matrix multiplication (A @ B) on Ascend NPU");
+}
+
+void BindArch22(py::module_& m)
+{
+    ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
+    m.attr("npu_arch") = "dav-2201";
+    BindCsrOps(m);
+    m.def("update_grad_minmax", &opsgnn::update_grad_minmax, py::arg("feat"), py::arg("idx"),
+          py::arg("idx_etype"), py::arg("type"), py::arg("out"),
+          "Conditional atomic scatter-add for hetero max/min gradient update (NPU)",
+          py::call_guard<py::gil_scoped_release>());
+    BindArch22Matmul(m);
     BindScatterA2(m);
     BindSegmentCoo(m);
     m.def("segment_mm_backward_b", &opsgnn::SegmentMmBackwardB, py::arg("a"),

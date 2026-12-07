@@ -3317,3 +3317,41 @@ torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand) -> Ten
 - 公开 Host/Kernel C++ 接口统一处于 `opsgnn`；工具类游走参数命名为 `TorchSparseRandomWalkLaunchParams`，与原 node2vec 算子的参数类型区分。Dispatcher 命名空间与 C++ 命名空间分别维护。
 - 兼容前端位于 `python/ops_gnn/torch_sparse_utils.py`。dispatcher 注册保留 `torch_sparse` 和辅助 `ops_gnn` 接口，不提供 CPU 计算回退。
 - 内核不申请算法 workspace；随机输入、输出、连续副本及 SparseTensor 前端临时张量仍占用内存，不能据此称全调用零额外内存。
+
+
+### csrmm — CSR 稀疏矩阵乘（对齐 DGL `CSRMM`）
+
+```python
+ops_gnn.csrmm(
+    a_indptr, a_indices, a_weights, b_indptr, b_indices, b_weights,
+    num_cols=None, a_eids=None, b_eids=None
+) -> Tuple[Tensor, Tensor, Tensor]
+```
+
+计算 `C = A @ B`，其中 `A` 是 `(m, k)` CSR，`B` 是 `(k, n)` CSR。输出的稀疏结构是
+A 的行经 B 可达列的**并集**（显式 0 保留），每一行的列索引按升序排列，与 DGL
+`CSRMM` 语义一致。
+
+- `a_indptr` / `a_indices` / `b_indptr` / `b_indices`：同一 NPU 上的一维 `int32`
+  或 `int64` 张量，四个张量 dtype 必须一致；`a_indptr` 长度 `m+1`，`b_indptr`
+  长度 `k+1`。
+- `a_weights` / `b_weights`：与索引一一对应的一维 `float16`/`float32` 权重，
+  二者 dtype 相同；FP16 按 float32 累加后一次性舍入回 FP16。
+- `num_cols`：B 的列数 `n`；省略时取 `max(b_indices) + 1`。
+- `a_eids` / `b_eids`：可选的边号数组，对应 DGL 的 `A.data` / `B.data`。给定时
+  权重按 eid 解释，并在调用内核前重排为 CSR 顺序。
+
+返回 `(c_indptr, c_indices, c_weights)`：`c_indptr`/`c_indices` 与输入索引同
+dtype，`c_weights` 与输入权重同 dtype。
+
+当某一行引用的 B 切片超出 UB 预算时抛出 `RuntimeError`；本算子不提供 CPU 回退。
+不支持 autograd、批处理和 hetero，超出范围时应使用 DGL 原生路径。
+
+```python
+from ops_gnn import csrmm
+
+c_indptr, c_indices, c_weights = csrmm(
+    a_indptr, a_indices, a_weights, b_indptr, b_indices, b_weights, num_cols=n)
+```
+
+测试位于 `test/csrmm/arch22/`。
