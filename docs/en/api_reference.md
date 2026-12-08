@@ -2410,6 +2410,35 @@ grad_in = update_grad_minmax(dZ, arg, arg_etype, src_ntype, dim_size=num_src_nod
 
 Tests live in `test/update_grad_minmax/arch22/`.
 
+### backward_segment_cmp — Direct scatter-assign for segment min/max backward
+
+```python
+ops_gnn.backward_segment_cmp(feat, arg, m) -> Tensor
+```
+
+Implements DGL's `BackwardSegmentCmp`: for every flattened feature element
+`(r, c)`, assign `out[arg[r, c], c] = feat[r, c]` when `arg[r, c] >= 0`.
+Negative indices are skipped. The result has shape `(m,) + feat.shape[1:]` and
+is zero-initialized, so uncovered destinations remain zero.
+
+- `feat`: float32 on an NPU, with rank at least 1; trailing dimensions are
+  flattened into the feature dimension.
+- `arg`: int32 or int64 on the same NPU, with the same shape as `feat`.
+  Non-negative values must be unique within each flattened feature column and
+  lie in `[0, m)`; uniqueness and bounds are not checked at runtime.
+- `m`: nonnegative output row count. Non-contiguous inputs are made contiguous.
+- arch22 only. Values are copied directly, preserving NaN, infinities and signed
+  zero. This operator is itself a backward stage; higher-order autograd is not
+  provided.
+
+```python
+from ops_gnn import backward_segment_cmp
+
+grad_in = backward_segment_cmp(grad_out, arg, num_input_rows)
+```
+
+Tests live in `test/backward_segment_cmp/arch22/`.
+
 ### csr_row_wise_sampling_biased — Tag-bucketed Biased CSR Row Sampling
 
 ```python

@@ -2227,6 +2227,31 @@ grad_in = update_grad_minmax(dZ, arg, arg_etype, src_ntype, dim_size=num_src_nod
 
 测试位于 `test/update_grad_minmax/arch22/`。
 
+### backward_segment_cmp — Segment min/max 反向的直接散射赋值
+
+```python
+ops_gnn.backward_segment_cmp(feat, arg, m) -> Tensor
+```
+
+对应 DGL `BackwardSegmentCmp`：对展平特征中的每个元素 `(r, c)`，当
+`arg[r, c] >= 0` 时执行 `out[arg[r, c], c] = feat[r, c]`，负数索引跳过。
+输出形状为 `(m,) + feat.shape[1:]`，预先清零，因此未覆盖的位置保持 0。
+
+- `feat`：NPU 上的 float32，至少为 1 维；首维之外的维度展平为特征维。
+- `arg`：同一 NPU 上的 int32 或 int64，与 `feat` 同形。每个展平特征列内的
+  非负索引必须唯一且位于 `[0, m)`；运行时不检查唯一性与边界。
+- `m`：非负输出首维长度；非连续输入会转换为连续输入。
+- 仅支持 arch22。直接拷贝会保留 NaN、±Inf 和 ±0；该算子本身属于反向阶段，
+  不提供高阶自动微分。
+
+```python
+from ops_gnn import backward_segment_cmp
+
+grad_in = backward_segment_cmp(grad_out, arg, num_input_rows)
+```
+
+测试位于 `test/backward_segment_cmp/arch22/`。
+
 ### csr_row_wise_sampling_biased — 按 tag 分桶的偏置 CSR 行采样
 
 ```python

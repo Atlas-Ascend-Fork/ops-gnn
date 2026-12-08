@@ -104,6 +104,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .spspmm import spspmm
     from .nearest import nearest
     from .update_grad_minmax import update_grad_minmax
+    from .backward_segment_cmp import backward_segment_cmp
     __all__ = [
         'coo_row_wise_topk',
         'coo_row_wise_sampling_uniform',
@@ -149,6 +150,7 @@ if _pybind.npu_arch == 'dav-2201':
         'coo_to_csr',
         'nearest',
         'update_grad_minmax',
+        'backward_segment_cmp',
         'segment_csr', 'segment_sum_csr', 'segment_add_csr',
         'segment_mean_csr', 'segment_min_csr', 'segment_max_csr',
         'segment_reduce',

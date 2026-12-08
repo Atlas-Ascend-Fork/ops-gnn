@@ -33,6 +33,7 @@
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
 #include "common/spmm/host_proof_cache.h"
+#include "backward_segment_cmp/op_host/backward_segment_cmp.h"
 #include "binary_elewise/op_host/binary_elewise.h"
 #include "coo_get_data/op_host/coo_get_data.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
@@ -508,6 +509,9 @@ void BindSamplingFamily(py::module_& m)
 // stays within the oversized-function limit.
 void BindArch22Matmul(py::module_& m)
 {
+    m.def("backward_segment_cmp", &opsgnn::backward_segment_cmp, py::arg("feat"), py::arg("arg"),
+          py::arg("out"), "Direct scatter-assign for segment min/max backward (NPU)",
+          py::call_guard<py::gil_scoped_release>());
     m.def("segment_mm", &opsgnn::SegmentMm, py::arg("a"), py::arg("b"),
           py::arg("seglen_a"), py::arg("b_trans") = false, py::arg("out") = py::none(),
           "Segmented matrix multiplication: every row block of a times b[r] on Ascend NPU",
