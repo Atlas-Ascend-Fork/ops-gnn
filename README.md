@@ -220,6 +220,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `bspmm` | 三维及更高维 CSR copy/binary 消息聚合 | NPU（A2/A3 arch22；950 arch35） | [bspmm — 高维 CSR 聚合](docs/zh/api_reference.md#bspmm--批量-csr-通用聚合) |
 | `spmm_csr_hetero` | 异构 CSR 分段聚合，一次 launch 覆盖全部关系 | NPU（A2/A3 arch22；950 arch35） | [spmm_csr_hetero — 异构 CSR 分段聚合](docs/zh/api_reference.md#spmm_csr_hetero--异构-csr-分段聚合) |
 | `sddmm_csr` | CSR 广义 SDDMM | NPU（A2/A3，arch22） | [sddmm_csr — CSR 广义 SDDMM](docs/zh/api_reference.md#sddmm_csr--csr-广义-sddmm) |
+| `sddmm_coo` | COO 广义 SDDMM | NPU（A2/A3，arch22） | [sddmm_coo — COO 广义 SDDMM](docs/zh/api_reference.md#sddmm_coo--coo-广义-sddmm) |
 | `coo_row_wise_topk` | COO 行 top-k 选择（assembler） | NPU（A2/A3，arch22） | [coo_row_wise_topk — COO 行 top-k 选择](docs/zh/api_reference.md#coo_row_wise_topk--coo-行-top-k-选择) |
 | `coo_row_wise_sampling_uniform` | COO 行均匀采样（assembler） | NPU（A2/A3，arch22） | [coo_row_wise_sampling_uniform — COO 行均匀采样](docs/zh/api_reference.md#coo_row_wise_sampling_uniform--coo-行均匀采样) |
 | `csr_row_wise_sampling_biased` | 按 tag 分桶的偏置 CSR 行采样 | NPU（A2/A3，arch22） | [csr_row_wise_sampling_biased — 按 tag 分桶的偏置 CSR 行采样](docs/zh/api_reference.md#csr_row_wise_sampling_biased--按-tag-分桶的偏置-csr-行采样) |

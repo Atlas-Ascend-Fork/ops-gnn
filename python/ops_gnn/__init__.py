@@ -96,6 +96,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .edge_softmax import edge_softmax, edge_softmax_backward
     from .sddmm_csr import sddmm_csr
     from .csrmm import csrmm
+    from .sddmm_coo import sddmm_coo
     from .spmm import spmm
     from .spmm_csr_hetero import spmm_csr_hetero, spmm_csr_hetero_list
     from .coo_has_duplicate import coo_has_duplicate
@@ -141,6 +142,7 @@ if _pybind.npu_arch == 'dav-2201':
         'sddmm_csr',
         'coo_has_duplicate',
         'csrmm',
+        'sddmm_coo',
         'disjoint_union_coo',
         'coalesce',
         'coo_get_data',

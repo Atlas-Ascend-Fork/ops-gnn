@@ -221,6 +221,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `bspmm` | Rank-3-and-higher CSR copy/binary message aggregation | NPU (A2/A3 arch22; 950 arch35) | [bspmm — Higher-Rank CSR Aggregation](docs/en/api_reference.md#bspmm--general-batched-csr-aggregation) |
 | `spmm_csr_hetero` | Segmented heterogeneous CSR aggregation in one launch | NPU (A2/A3 arch22; 950 arch35) | [spmm_csr_hetero — Heterogeneous CSR Aggregation](docs/en/api_reference.md#spmm_csr_hetero--heterogeneous-csr-aggregation) |
 | `sddmm_csr` | Generalized CSR SDDMM | NPU (A2/A3, arch22) | [sddmm_csr — Generalized CSR SDDMM](docs/en/api_reference.md#sddmm_csr--generalized-csr-sddmm) |
+| `sddmm_coo` | Generalized COO SDDMM | NPU (A2/A3, arch22) | [sddmm_coo — Generalized COO SDDMM](docs/en/api_reference.md#sddmm_coo--generalized-coo-sddmm) |
 | `coo_row_wise_topk` | COO row-wise top-k selection (assembler) | NPU (A2/A3, arch22) | [coo_row_wise_topk — COO Row-wise Top-k Selection](docs/en/api_reference.md#coo_row_wise_topk--coo-row-wise-top-k-selection) |
 | `coo_row_wise_sampling_uniform` | Uniform COO row sampling (assembler) | NPU (A2/A3, arch22) | [coo_row_wise_sampling_uniform — Uniform COO Row Sampling](docs/en/api_reference.md#coo_row_wise_sampling_uniform--uniform-coo-row-sampling) |
 | `csr_row_wise_sampling_biased` | Tag-bucketed biased CSR row sampling | NPU (A2/A3, arch22) | [csr_row_wise_sampling_biased — Tag-bucketed Biased CSR Row Sampling](docs/en/api_reference.md#csr_row_wise_sampling_biased--tag-bucketed-biased-csr-row-sampling) |

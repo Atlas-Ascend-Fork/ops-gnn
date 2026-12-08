@@ -2726,6 +2726,46 @@ ptr_out, row_pos, col, edge, mapping, new_seed = \
 
 Tests live in `test/csr_row_wise_sampling_uniform_fused/arch22/`.
 
+### sddmm_coo — Generalized COO SDDMM
+
+```python
+ops_gnn.sddmm_coo(
+    row, col, lhs=None, rhs=None, op="dot",
+    lhs_target="u", rhs_target="v", out=None
+) -> Tensor
+```
+
+Computes `phi(lhs[lhs_target], rhs[rhs_target])` for every COO edge. `row` holds
+the per-edge `src` index, `col` the `dst` index, and the edge ordinal is `edge`
+(target 1).
+
+- `op`: `dot`, `add`, `sub`, `mul`, `div`, `copy_lhs`, or `copy_rhs`.
+- `lhs_target` / `rhs_target`: `u/src/0`, `e/edge/1`, or `v/dst/2`.
+- `row` / `col`: one-dimensional `int32`/`int64` indices of equal length on the
+  same NPU with matching dtype; values must be nonnegative and, for `src`/`dst`
+  targets, smaller than the corresponding feature row count.
+- `lhs` / `rhs`: one- or two-dimensional features on the same NPU with the same
+  dtype and feature dim; `copy_*` uses one operand.
+- `out`: optional output; its shape must match the result, and it must share the
+  feature device/dtype, be contiguous, not require grad, and not alias any input
+  storage.
+
+`dot` returns `(nnz,)`; other operations return `(nnz, feature_dim)`.
+One-dimensional inputs are treated as `(rows, 1)` and squeezed at the end.
+Only float16/float32 on arch22 are supported. Autograd, heterogeneous graphs,
+broadcasting, and float64 are not supported; use the native DGL path instead.
+The output follows the input edge order, which need not be sorted.
+
+```python
+from ops_gnn import sddmm_coo
+
+edge_dot = sddmm_coo(row, col, lhs, rhs, op="dot")
+edge_sum = sddmm_coo(row, col, lhs, rhs, op="add")
+copied = sddmm_coo(row, col, lhs, None, op="copy_lhs", lhs_target="v")
+```
+
+Tests live in `test/sddmm_coo/arch22/`.
+
 ### disjoint_union_coo — COO concatenation (DGL `DisjointUnionCoo` parity)
 
 ```python

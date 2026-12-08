@@ -48,6 +48,7 @@
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "index_select/op_host/index_select.h"
+#include "sddmm_coo/op_host/sddmm_coo.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
 #include "segment_mm/op_host/segment_mm.h"
 #include "spadd/op_host/spadd.h"
@@ -378,6 +379,11 @@ void BindArch22SpmmFamily(py::module_& m)
           py::arg("lhs_target") = 0, py::arg("rhs_target") = 2,
           py::arg("out") = py::none(), "CSR SDDMM on Ascend NPU",
           py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
+    m.def("sddmm_coo", &opsgnn::SddmmCooForward, py::arg("row"), py::arg("col"),
+          py::arg("lhs"), py::arg("rhs"), py::arg("op") = "dot",
+          py::arg("lhs_target") = 0, py::arg("rhs_target") = 2,
+          py::arg("out") = py::none(), "COO SDDMM on Ascend NPU",
+          py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary, ExternalSpmmProofBoundary>());
     m.def("spmm_max_csr", &opsgnn::SpmmMaxCsr, py::arg("indptr"), py::arg("indices"),
           py::arg("x"), py::arg("out") = py::none(), "CSR SpMM max on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
     m.def("spmm_min_csr", &opsgnn::SpmmMinCsr, py::arg("indptr"), py::arg("indices"),
@@ -572,6 +578,7 @@ void BindArch22(py::module_& m)
     BindCooGetData(m);
     RegisterFps(m);
 }
+
 #else
 void BindTorchSparseSpmm(py::module_& m)
 {

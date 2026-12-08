@@ -2506,6 +2506,42 @@ ptr_out, row_pos, col, edge, mapping, new_seed = \
 
 测试位于 `test/csr_row_wise_sampling_uniform_fused/arch22/`。
 
+### sddmm_coo — COO 广义 SDDMM
+
+```python
+ops_gnn.sddmm_coo(
+    row, col, lhs=None, rhs=None, op="dot",
+    lhs_target="u", rhs_target="v", out=None
+) -> Tensor
+```
+
+在 COO 上逐边计算 `phi(lhs[lhs_target], rhs[rhs_target])`。`row` 是每边的
+`src` 索引，`col` 是 `dst` 索引，边序号是 `edge`（target 1）。
+
+- `op`：`dot`、`add`、`sub`、`mul`、`div`、`copy_lhs`、`copy_rhs`。
+- `lhs_target` / `rhs_target`：`u/src/0`、`e/edge/1`、`v/dst/2`。
+- `row` / `col`：同一 NPU 上等长的一维 `int32`/`int64` 索引，二者 dtype 必须一致；
+  取值非负，`src`/`dst` target 下还需小于对应特征的行数。
+- `lhs` / `rhs`：同一 NPU、同 dtype、同 feature_dim 的一维或二维特征；
+  `copy_lhs`/`copy_rhs` 只使用一个。
+- `out`：可选输出；形状必须与结果一致，且与特征同设备、同 dtype、连续、
+  `requires_grad=False`，不能与 `row`、`col`、`lhs`、`rhs` 共享 storage。
+
+`dot` 返回 `(nnz,)`；其他 op 返回 `(nnz, feature_dim)`；一维输入会按
+`(rows, 1)` 处理并在最后 squeeze。仅支持 arch22 上的 float16/float32；
+不支持 autograd、hetero、广播和 float64，超出范围时应使用 DGL 原生路径。
+输出顺序与输入 `row`/`col` 的边顺序一致，不要求排序。
+
+```python
+from ops_gnn import sddmm_coo
+
+edge_dot = sddmm_coo(row, col, lhs, rhs, op="dot")
+edge_sum = sddmm_coo(row, col, lhs, rhs, op="add")
+copied = sddmm_coo(row, col, lhs, None, op="copy_lhs", lhs_target="v")
+```
+
+测试位于 `test/sddmm_coo/arch22/`。
+
 ### disjoint_union_coo — 多个 COO 合并（对齐 DGL `DisjointUnionCoo`）
 
 ```python
