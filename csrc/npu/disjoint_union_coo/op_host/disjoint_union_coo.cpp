@@ -99,10 +99,23 @@ void CheckMatrix(const CooPart& part, size_t index)
                 ": source and dest must share one NPU");
     TORCH_CHECK(part.source.scalar_type() == part.dest.scalar_type(), kApi, partName,
                 ": source and dest must have the same dtype");
+    TORCH_CHECK(part.source.numel() == part.dest.numel(), kApi, partName,
+                ": source and dest must have the same length, expected ", part.source.numel(),
+                " got ", part.dest.numel());
     TORCH_CHECK(part.numRows >= 0 && part.numCols >= 0, kApi, partName,
                 ": num_rows and num_cols must be non-negative");
     TORCH_CHECK(part.numRows <= kMaxExtent && part.numCols <= kMaxExtent, kApi, partName,
                 ": num_rows and num_cols must not exceed ", kMaxExtent);
+}
+
+// Ensure every subsequent graph matches graph 0 in both NPU device and index dtype.
+void CheckGraphConsistency(const CooPart& part, const torch::Tensor& firstSource, size_t index)
+{
+    const std::string partName = ": graph " + std::to_string(index);
+    TORCH_CHECK(part.source.device() == firstSource.device(), kApi, partName,
+                ": all graphs must share one NPU");
+    TORCH_CHECK(part.source.scalar_type() == firstSource.scalar_type(), kApi, partName,
+                ": all graphs must have the same dtype");
 }
 
 // Validate the optional per-edge data array of one matrix.
@@ -150,19 +163,31 @@ uint32_t BlocksFor(int64_t edges)
     return ops_gnn::sparse::ResolveAivCoreNum(static_cast<uint32_t>(needed));
 }
 
-// Build one part: contiguous views, declared extents and its offsets.
+// Build one part from raw inputs before validation so undefined/wrong-device
+// tensors are rejected before touching contiguous storage.
 CooPart MakePart(const torch::Tensor& source, const torch::Tensor& dest,
                  const std::optional<torch::Tensor>& data, int64_t numRows, int64_t numCols)
 {
     CooPart part;
-    part.source = AsContiguous(source);
-    part.dest = AsContiguous(dest);
+    part.source = source;
+    part.dest = dest;
     if (data.has_value() && data->defined()) {
-        part.data = AsContiguous(*data);
+        part.data = *data;
     }
     part.numRows = numRows;
     part.numCols = numCols;
     return part;
+}
+
+// Materialize contiguous views under the validated tensor's NPU device guard.
+void MakePartContiguous(CooPart& part)
+{
+    c10::DeviceGuard guard(part.source.device());
+    part.source = AsContiguous(part.source);
+    part.dest = AsContiguous(part.dest);
+    if (part.data.defined()) {
+        part.data = AsContiguous(part.data);
+    }
 }
 
 // Validate and collect every matrix of the call, accumulating its offsets.
@@ -177,7 +202,11 @@ CooUnion BuildUnion(const std::vector<torch::Tensor>& sources, const std::vector
         CooPart part = MakePart(sources[i], dests[i], data, numRows[i], numCols[i]);
         CheckMatrix(part, i);
         CheckData(part, i);
+        if (i > 0) {
+            CheckGraphConsistency(part, union_.parts.front().source, i);
+        }
         CheckExtents(union_, part);
+        MakePartContiguous(part);
         part.offsetRows = union_.totalRows;
         part.offsetCols = union_.totalCols;
         part.offsetEdges = union_.totalEdges;

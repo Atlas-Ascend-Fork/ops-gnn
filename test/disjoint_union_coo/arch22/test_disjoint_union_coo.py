@@ -371,3 +371,41 @@ def test_rejects_bad_data(npu_api):
     with pytest.raises(RuntimeError, match="NPU"):
         npu_api([source], [dest], [2], [2], [torch.tensor([0, 1], dtype=torch.int64)])
 
+
+def test_rejects_source_dest_length_mismatch(npu_api):
+    with pytest.raises(RuntimeError, match="same length"):
+        npu_api([_npu_vector([0, 1, 2])], [_npu_vector([0])], [3], [3])
+    with pytest.raises(RuntimeError, match="same length"):
+        npu_api([_npu_vector([0])], [_npu_vector([0, 1, 2])], [3], [3])
+
+
+def test_rejects_mixed_dtypes_across_graphs(npu_api):
+    with pytest.raises(RuntimeError, match="same dtype"):
+        npu_api(
+            [_npu_vector([0, 1], torch.int64), _npu_vector([0], torch.int32)],
+            [_npu_vector([1, 0], torch.int64), _npu_vector([0], torch.int32)],
+            [2, 1],
+            [2, 1],
+        )
+    with pytest.raises(RuntimeError, match="same dtype"):
+        npu_api(
+            [_npu_vector([0, 1], torch.int32), _npu_vector([0], torch.int64)],
+            [_npu_vector([1, 0], torch.int32), _npu_vector([0], torch.int64)],
+            [2, 1],
+            [2, 1],
+        )
+
+
+def test_rejects_mixed_devices_across_graphs(npu_api):
+    count = torch.npu.device_count()
+    if count < 2:
+        pytest.skip("requires at least 2 NPU devices")
+    current = torch.npu.current_device()
+    other = (current + 1) % count
+    g0_src = torch.tensor([0, 1], dtype=torch.int64, device=f"npu:{current}")
+    g0_dst = torch.tensor([1, 0], dtype=torch.int64, device=f"npu:{current}")
+    g1_src = torch.tensor([0], dtype=torch.int64, device=f"npu:{other}")
+    g1_dst = torch.tensor([0], dtype=torch.int64, device=f"npu:{other}")
+    with pytest.raises(RuntimeError, match="share one NPU"):
+        npu_api([g0_src, g1_src], [g0_dst, g1_dst], [2, 1], [2, 1])
+
