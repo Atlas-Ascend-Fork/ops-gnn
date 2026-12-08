@@ -90,6 +90,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .scatter_logsumexp import scatter_logsumexp
     from .disjoint_union_coo import disjoint_union_coo
     from .coalesce import coalesce
+    from .coo_get_data import coo_get_data
     from .coo_to_csr import coo_to_csr
     from .scatter_std import scatter_std
     from .edge_softmax import edge_softmax, edge_softmax_backward
@@ -142,6 +143,7 @@ if _pybind.npu_arch == 'dav-2201':
         'csrmm',
         'disjoint_union_coo',
         'coalesce',
+        'coo_get_data',
         'coo_to_csr',
         'nearest',
         'update_grad_minmax',

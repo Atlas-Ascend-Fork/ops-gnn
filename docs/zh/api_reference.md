@@ -904,6 +904,70 @@ rowptr = ops_gnn.ind2ptr(row, 8)
 
 ---
 
+### coo_get_data — COO 边对查询
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def coo_get_data(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tensor:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| row | Tensor | 输入 | 1-D NPU int32/int64 COO 源节点 id，长度 E |
+| col | Tensor | 输入 | 1-D NPU int32/int64 COO 目标节点 id，长度 E，dtype/device 与 `row` 一致 |
+| rows | Tensor | 输入 | 1-D NPU 查询源节点 id，dtype/device 与 `row` 一致 |
+| cols | Tensor | 输入 | 1-D NPU 查询目标节点 id，dtype/device 与 `row` 一致 |
+| data | Tensor | 输入（可选） | 1-D NPU 边数据，长度 E，dtype/device 与 `row` 一致；省略或为空时返回全局边号 |
+
+**返回值说明：**
+
+返回 1-D NPU 张量，形状为 `[max(rows.numel(), cols.numel())]`，dtype 与 `row` 一致。每个位置返回首个匹配边的 `data` 值或全局边号；未命中返回 `-1`。
+
+**功能说明：**
+
+对齐 DGL `aten::COOGetData` 语义，供 COO-only 图的 `g.edge_ids` 使用。按 COO 存储顺序线性扫描，同一 `(row, col)` 重复出现时保留最早一条边，与 DGL CPU 参考实现一致。
+
+**注意事项：**
+
+- `rows`/`cols` 长度必须相同，或其中一侧长度为 1 进行广播；两侧必须同时为空或同时非空。
+- `row`/`col` 的边数不超过 `INT32_MAX`；`data` 非空时必须与边数一致。
+- 在 A2/A3 上异步执行于当前 PyTorch NPU stream；如需在 Host 读取结果，请先 `torch.npu.synchronize()`。
+- Host 按 `blocks = min(ceil(查询数 × 边数 / 262144), 查询数)` 选择并行度：
+  每个 block 至少负责 1 个查询，因此查询数很少时按查询数封顶，单核比较次数可能超过
+  256K（例如 Q=10、E=1e6 时约 1M 次）。
+- 当前实现为线性扫描，复杂度为 `O(E × 查询数)`；大图查询建议后续使用排序/索引优化路径。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 1, 2, 0, 1], device='npu')
+col = torch.tensor([1, 2, 0, 2, 0], device='npu')
+rows = torch.tensor([0, 0], device='npu')
+cols = torch.tensor([1, 2], device='npu')
+eids = ops_gnn.coo_get_data(row, col, rows, cols)
+# tensor([0, 3], device='npu:0')
+```
+
+---
+
 ### binary_elewise_l — 整数张量与标量逐元素比较
 
 **产品支持情况：**

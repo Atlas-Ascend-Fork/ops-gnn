@@ -982,6 +982,71 @@ rowptr = ops_gnn.ind2ptr(row, 8)
 
 ---
 
+### coo_get_data — COO Edge-Pair Lookup
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def coo_get_data(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tensor:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| row | Tensor | Input | 1-D NPU int32/int64 COO source-node ids of length E |
+| col | Tensor | Input | 1-D NPU int32/int64 COO destination-node ids of length E, same dtype/device as `row` |
+| rows | Tensor | Input | 1-D NPU query source ids, same dtype/device as `row` |
+| cols | Tensor | Input | 1-D NPU query destination ids, same dtype/device as `row` |
+| data | Tensor | Input (optional) | 1-D NPU edge data of length E, same dtype/device as `row`; omitted or empty returns the global edge index |
+
+**Returns:**
+
+A 1-D NPU tensor of shape `[max(rows.numel(), cols.numel())]` with the same dtype as `row`. Each position holds the first matching `data` value or global edge index; missing pairs contain `-1`.
+
+**Description:**
+
+Matches DGL `aten::COOGetData` semantics and backs `g.edge_ids` on COO-only graphs. The COO list is scanned in storage order and a repeated `(row, col)` pair keeps the earliest edge, exactly like the DGL CPU reference.
+
+**Notes:**
+
+- `rows`/`cols` must have equal lengths, or one side has length 1 and broadcasts; both sides must be empty together or non-empty together.
+- The COO edge count must not exceed `INT32_MAX`; non-empty `data` must hold one value per edge.
+- On A2/A3 the launch is asynchronous on the current PyTorch NPU stream; synchronize with `torch.npu.synchronize()` before reading results on the host.
+- The host picks `blocks = min(ceil(queries × edges / 262144), queries)`: every
+  block needs at least one query, so with very few queries the block count is
+  capped by the query count and per-core comparisons can exceed 256K (for
+  example about 1M for Q=10, E=1e6).
+- The current implementation is a linear scan with `O(E × queries)` complexity; large graphs should use a future sorted/indexed fast path.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 1, 2, 0, 1], device='npu')
+col = torch.tensor([1, 2, 0, 2, 0], device='npu')
+rows = torch.tensor([0, 0], device='npu')
+cols = torch.tensor([1, 2], device='npu')
+eids = ops_gnn.coo_get_data(row, col, rows, cols)
+# tensor([0, 3], device='npu:0')
+```
+
+---
+
 ### binary_elewise_l — Integer Tensor vs Scalar Elementwise Compare
 
 **Supported products:**

@@ -209,6 +209,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `matrix_exp` | Compute the matrix exponential of batched square matrices | NPU (Ascend 950, arch35) | [matrix_exp — Matrix Exponential](docs/en/api_reference.md#matrix_exp--matrix-exponential) |
 | `graclus_cluster` | Greedy graph clustering | NPU / CPU fallback for float64 | [graclus_cluster — Greedy Graph Clustering](docs/en/api_reference.md#graclus_cluster--greedy-graph-clustering) |
 | `ind2ptr` | Sorted row indices to CSR row pointer (torch_sparse-aligned) | NPU | [ind2ptr — Sorted Row Indices to CSR Row Pointer](docs/en/api_reference.md#ind2ptr--sorted-row-indices-to-csr-row-pointer) |
+| `coo_get_data` | Look up the first matching COO edge for each (row, col) query (DGL `COOGetData` parity) | NPU (A2/A3, arch22) | [coo_get_data — COO Edge-Pair Lookup](docs/en/api_reference.md#coo_get_data--coo-edge-pair-lookup) |
 | `ptr2ind` | CSR row pointer to row indices (torch_sparse-aligned) | NPU | [ptr2ind — CSR Row Pointer to Row Indices](docs/en/api_reference.md#ptr2ind--csr-row-pointer-to-row-indices) |
 | `csr_transpose` | CSR structure to CSC (the structure half of torch_sparse `transpose`) | NPU (A2/A3, 950) | [csr_transpose — CSR Structural Transpose](docs/en/api_reference.md#csr_transpose--csr-structural-transpose) |
 | `csr_get_row_nnz` | Per-row entry counts of a CSR matrix (in-degrees / row lengths) | NPU (A2/A3, arch22) | [csr_get_row_nnz — CSR Row Entry Counts](docs/en/api_reference.md#csr_get_row_nnz--csr-row-entry-counts) |
