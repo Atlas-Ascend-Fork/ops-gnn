@@ -1,14 +1,16 @@
-# Public interface signatures are adapted from torch_scatter 2.1.2 (MIT).
-# Copyright (c) 2020 Matthias Fey <matthias.fey@tu-dortmund.de>
-# The upstream permission notice is retained in the root LICENSE third-party notices.
-# NPU bindings and architecture-specific semantics are CANN additions under the license below.
-# Copyright (c) 2026.
+# Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
 # CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
+
+# Public interface signatures are adapted from torch_scatter 2.1.2 (MIT).
+# Copyright (c) 2020 Matthias Fey <matthias.fey@tu-dortmund.de>
+# The upstream permission notice is retained in the root LICENSE third-party notices.
+# NPU bindings and architecture-specific semantics are CANN additions under the license above.
+
 """Sorted COO reductions, forward only on NPU.
 
 A2 follows CPU forward seed, strict-extremum and argument-state rules. Its
