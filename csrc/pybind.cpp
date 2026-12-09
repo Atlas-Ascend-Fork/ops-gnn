@@ -29,6 +29,7 @@
 #include "scatter/op_host/scatter.h"
 #include "spmm_csr_hetero/op_host/spmm_csr_hetero.h"
 #include "coo_to_csr/op_host/coo_to_csr.h"
+#include "csr_get_data/op_host/csr_get_data.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -133,6 +134,15 @@ void BindSpmmCsrHetero(py::module_& m)
           "Segmented heterogeneous CSR SpMM on Ascend NPU",
           py::call_guard<py::gil_scoped_release, ExternalCsrProofBoundary,
                          ExternalSpmmProofBoundary>());
+}
+
+void BindCsrGetData(py::module_& m)
+{
+    m.def("csr_get_data", &opsgnn::CsrGetData, py::arg("indptr"), py::arg("indices"),
+          py::arg("rows"), py::arg("cols"), py::arg("data") = py::none(),
+          py::arg("fill_value") = -1,
+          "Resolve (row, col) queries against a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
 }
 
 void BindSegmentCoo(py::module_& m)
@@ -545,6 +555,7 @@ void BindArch22(py::module_& m)
 {
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
     m.attr("npu_arch") = "dav-2201";
+    BindCsrGetData(m);
     BindCsrOps(m);
     m.def("update_grad_minmax", &opsgnn::update_grad_minmax, py::arg("feat"), py::arg("idx"),
           py::arg("idx_etype"), py::arg("type"), py::arg("out"),
@@ -691,6 +702,7 @@ void BindArch35NeighborSearch(py::module_& m)
 void BindArch35(py::module_& m)
 {
     m.attr("npu_arch") = "dav-3510";
+    BindCsrGetData(m);
     BindSegmentLogSumExp(m);
     m.def("grid_cluster", &opsgnn::grid_cluster_npu,
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),

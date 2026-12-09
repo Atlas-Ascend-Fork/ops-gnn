@@ -1522,6 +1522,65 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 
 ---
 
+### csr_get_data — CSR 边对查询
+
+**函数签名：**
+
+```python
+def csr_get_data(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+    fill_value: float = -1,
+) -> Tensor:
+```
+
+对每个 `(rows[i], cols[i])` 查询，在 CSR 的第 `rows[i]` 行中查找首个列号等于
+`cols[i]` 的条目，返回它的值（对齐 DGL `CSRGetData`）：
+
+```text
+out[i] = data[edge]      # 命中，edge 为行内首个匹配条目
+out[i] = edge            # 命中且未提供 data，返回全局边 id
+out[i] = fill_value      # 未命中，或 rows[i] 不在 [0, num_rows) 内
+```
+
+`rows` 与 `cols` 长度相等，或其中一侧长度为 1 时广播；重复查询、重复边、乱序查询均按位置独立处理，重复边只取存储顺序中的第一条。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU；须从 0 开始、单调不减、末项等于 `indices.numel()` |
+| `indices` | Tensor | 1 维 int32/int64 边列号，与 `indptr` 同 dtype、同设备 |
+| `rows` | Tensor | 1 维 int32/int64 查询行号，与 `indices` 同 dtype、同设备 |
+| `cols` | Tensor | 1 维 int32/int64 查询列号，与 `rows` 同 dtype、同设备 |
+| `data` | OptTensor | 可选 1 维逐条目值，长度等于 `indices.numel()`；dtype 决定输出 dtype，支持元素宽度为 1/2/4/8 字节的实数类型（含无符号整型）；不可带梯度 |
+| `fill_value` | float | 未命中或行越界时写入的值，默认 `-1`；整型输出按目标 dtype 截断并按位回绕，因此 `-1` 对无符号类型即全 1 位模式 |
+
+**返回值**：长度为 `max(len(rows), len(cols))` 的 1 维张量；提供 `data` 时 dtype 与 `data` 一致，否则与索引 dtype 一致。任一侧为空时返回空张量。
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2, 3], dtype=torch.int64, device="npu")
+cols = torch.tensor([5, 8, 9, 0], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -1])
+```
+
+**限制与说明**
+
+- 仅 int32/int64 索引；`indptr`、`indices`、`rows`、`cols` 必须同 dtype、同 NPU 设备。
+- `indptr` 在 Host 侧校验：首项为 0、末项等于 `indices.numel()`、单调不减；不满足时直接报错，避免内核越界读取。
+- 列号不要求有序：按行内存储顺序扫描并取首个匹配；行号越界按未命中处理，不读取该行。
+- `data` 按原始元素宽度拷贝，因此 float16、bfloat16、float32、float64 与各整数 dtype 均可；`fill_value` 按目标 dtype 转换，整型按 C 风格截断并回绕，超出 int64 范围会报错。
+- `data` 不支持 autograd：`requires_grad=True` 会直接报错，需先调用 `.detach()`。
+- A2/A3 使用 `arch22` AIV 内核（按查询分片、UB 暂存后块拷贝写回）；950 使用 `arch35` SIMT 内核（一线程一查询）。调用在当前 NPU stream 上异步执行。
+
+---
+
 ### gather_csr - CSR 分段展开
 
 **函数签名：**

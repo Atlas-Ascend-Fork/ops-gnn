@@ -1617,6 +1617,81 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 
 ---
 
+### csr_get_data — CSR Pair Lookup
+
+**Signature:**
+
+```python
+def csr_get_data(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+    fill_value: float = -1,
+) -> Tensor:
+```
+
+For every `(rows[i], cols[i])` pair the operator scans the CSR row range and
+returns the first entry whose column equals `cols[i]` (aligned with DGL
+`CSRGetData`):
+
+```text
+out[i] = data[edge]      # hit, edge is the first matching entry in the row
+out[i] = edge            # hit without data, the global edge id is returned
+out[i] = fill_value      # miss, or rows[i] outside [0, num_rows)
+```
+
+`rows` and `cols` must have the same length, or one side may hold a single id
+that is broadcast. Repeated queries, duplicate edges and unsorted queries are
+resolved per position; duplicate edges return the first one in storage order.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU; must start at 0, be non-decreasing and end at `indices.numel()` |
+| `indices` | Tensor | 1-D int32/int64 edge columns with the dtype and device of `indptr` |
+| `rows` | Tensor | 1-D int32/int64 query rows with the dtype and device of `indices` |
+| `cols` | Tensor | 1-D int32/int64 query columns with the dtype and device of `rows` |
+| `data` | OptTensor | Optional 1-D per-entry values with `indices.numel()` elements; its dtype selects the output dtype and may be any real type with 1, 2, 4 or 8 byte elements, unsigned integers included; it must not require grad |
+| `fill_value` | float | Value written for a miss or an out-of-range row, default `-1`; integer outputs truncate it and wrap like a C cast, so `-1` is the all-ones pattern for unsigned dtypes |
+
+**Returns**: a 1-D tensor of length `max(len(rows), len(cols))`. The dtype is the
+dtype of `data`, or the index dtype when `data` is omitted. An empty query side
+yields an empty tensor.
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2, 3], dtype=torch.int64, device="npu")
+cols = torch.tensor([5, 8, 9, 0], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -1])
+```
+
+**Limitations**
+
+- int32/int64 indices only; `indptr`, `indices`, `rows` and `cols` must share one
+  dtype and device.
+- `indptr` is validated on the host: it must start at 0, end at
+  `indices.numel()` and be non-decreasing. A malformed array is rejected before
+  the kernel can read out of bounds.
+- Columns do not need to be sorted: the row range is scanned in storage order and
+  the first equal column wins. A row outside `[0, num_rows)` is a miss and is
+  never read.
+- `data` is copied by its raw element width, so float16, bfloat16, float32,
+  float64 and integer dtypes are accepted; `fill_value` is converted to the
+  output dtype, truncated and wrapped like a C cast for integer dtypes, and
+  rejected when it falls outside the int64 range.
+- Autograd is not supported: `data` with `requires_grad=True` is rejected and
+  must be detached first.
+- A2/A3 use the `arch22` AIV kernel (query striping with UB staging and block
+  copies); 950 uses the `arch35` SIMT kernel with one thread per query. The call
+  is asynchronous on the current NPU stream.
+
+---
+
 ### gather_csr - CSR Segment Expansion
 
 **Signature:**
