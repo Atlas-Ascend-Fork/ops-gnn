@@ -1692,6 +1692,77 @@ print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -
 
 ---
 
+### csr_get_row_data — CSR Row Gather
+
+**Signature:**
+
+```python
+def csr_get_row_data(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tensor:
+```
+
+The operator collects every stored entry of the requested rows and concatenates
+them in the order of `rows` (aligned with DGL `CSRGetRowData`):
+
+```text
+out = concat([data[indptr[r] : indptr[r + 1]] for r in rows])   # with data
+out = concat([[indptr[r], ..., indptr[r + 1] - 1] for r in rows])  # global edge ids
+```
+
+A repeated id contributes its entries again, unsorted ids keep the position
+order of `rows`, and an id outside `[0, num_rows)` contributes nothing and is not
+an error.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU; must start at 0, be non-decreasing and end at `indices.numel()` |
+| `indices` | Tensor | 1-D int32/int64 edge columns with the dtype and device of `indptr` |
+| `rows` | Tensor | 1-D int32/int64 row ids with the dtype and device of `indptr`; may repeat, be unsorted or fall outside the matrix |
+| `data` | OptTensor | Optional 1-D per-entry values with `indices.numel()` elements; its dtype selects the output dtype and may be any real type with 1, 2, 4 or 8 byte elements, unsigned integers included; it must not require grad |
+
+**Returns**: a 1-D tensor of length "number of stored entries of the selected
+rows". The dtype is the dtype of `data`, or the index dtype when `data` is
+omitted. An empty row list, an empty matrix or a list of out-of-range ids yields
+an empty tensor.
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+data = torch.tensor([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], dtype=torch.float32, device="npu")
+rows = torch.tensor([2, 0], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_row_data(indptr, indices, rows, data))   # tensor([3.5000, 4.5000, 5.5000, 0.5000, 1.5000, 2.5000])
+```
+
+**Limitations**
+
+- int32/int64 indices only; `indptr`, `indices` and `rows` must share one dtype
+  and device.
+- `indptr` is validated on the host: it must start at 0, end at
+  `indices.numel()` and be non-decreasing. A malformed array is rejected before
+  the kernels can read out of bounds.
+- The output length depends on the row degrees, so the call reads the summed
+  length back from the device once to size the result; that is the only
+  synchronization inside the call.
+- `data` is copied by its raw element width, so float16, bfloat16, float32,
+  float64 and integer dtypes, unsigned ones included, are accepted. Autograd is
+  not supported: `data` with `requires_grad=True` is rejected and must be
+  detached first.
+- Unlike `csr_slice_rows` the operator returns only the concatenated values: it
+  does not build an output `indptr`, and `data` is not limited to the index
+  dtype.
+- A2/A3 use the `arch22` AIV kernel (row striping with one block copy per row and
+  chunked copies for long rows); 950 uses the `arch35` SIMT kernel with one
+  thread per row stripe. The call is asynchronous on the current NPU stream.
+
+---
+
 ### gather_csr - CSR Segment Expansion
 
 **Signature:**

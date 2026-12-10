@@ -61,6 +61,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .csr_get_row_nnz import csr_get_row_nnz
     from .csr_slice_rows import csr_slice_rows
     from .csr_get_data import csr_get_data
+    from .csr_get_row_data import csr_get_row_data
     from .segment_mm import segment_mm
     from .gather_mm import gather_mm, gather_mm_scatter
     from .csr_transpose import csr_transpose
@@ -122,6 +123,7 @@ if _pybind.npu_arch == 'dav-2201':
         'csr_get_row_nnz',
         'csr_slice_rows',
         'csr_get_data',
+        'csr_get_row_data',
         'segment_mm',
         'gather_mm',
         'gather_mm_scatter',
@@ -186,6 +188,7 @@ else:
     from .edge_softmax import edge_softmax, edge_softmax_backward
     from .gather_csr import gather_csr
     from .csr_get_data import csr_get_data
+    from .csr_get_row_data import csr_get_row_data
     from .csr_transpose import csr_transpose
     from .fps import fps
     from .bspmm import bspmm
@@ -233,6 +236,7 @@ else:
         'bspmm',
         'gather_csr',
         'csr_get_data',
+        'csr_get_row_data',
         'csr_transpose',
         'fps',
         'graclus_cluster',

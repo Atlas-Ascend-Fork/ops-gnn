@@ -1581,6 +1581,62 @@ print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -
 
 ---
 
+### csr_get_row_data — CSR 行取值拼接
+
+**函数签名：**
+
+```python
+def csr_get_row_data(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tensor:
+```
+
+按 `rows` 给定的行号顺序，取出这些行的全部存储条目并首尾拼接为一维张量
+（对齐 DGL `CSRGetRowData`）：
+
+```text
+out = concat([data[indptr[r] : indptr[r + 1]] for r in rows])   # 提供 data
+out = concat([[indptr[r], ..., indptr[r + 1] - 1] for r in rows])  # 未提供 data，返回全局边 id
+```
+
+`rows` 中重复的 id 会重复贡献该行的全部条目；乱序 id 按 `rows` 的位置顺序输出；
+不在 `[0, num_rows)` 内的 id 不贡献任何元素，也不报错。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU；须从 0 开始、单调不减、末项等于 `indices.numel()` |
+| `indices` | Tensor | 1 维 int32/int64 边列号，与 `indptr` 同 dtype、同设备 |
+| `rows` | Tensor | 1 维 int32/int64 行号，与 `indptr` 同 dtype、同设备；可重复、可乱序、可越界 |
+| `data` | OptTensor | 可选 1 维逐条目值，长度等于 `indices.numel()`；dtype 决定输出 dtype，支持元素宽度为 1/2/4/8 字节的实数类型（含无符号整型）；不可带梯度 |
+
+**返回值**：长度为“所选行的存储条目总数”的 1 维张量；提供 `data` 时 dtype 与
+`data` 一致，否则与索引 dtype 一致。空行列表、空矩阵或全部行号越界时返回空张量。
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+data = torch.tensor([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], dtype=torch.float32, device="npu")
+rows = torch.tensor([2, 0], dtype=torch.int64, device="npu")
+print(ops_gnn.csr_get_row_data(indptr, indices, rows, data))   # tensor([3.5000, 4.5000, 5.5000, 0.5000, 1.5000, 2.5000])
+```
+
+**限制与说明**
+
+- 仅 int32/int64 索引；`indptr`、`indices`、`rows` 必须同 dtype、同 NPU 设备。
+- `indptr` 在 Host 侧校验：首项为 0、末项等于 `indices.numel()`、单调不减；不满足时直接报错，避免内核越界读取。
+- 输出长度取决于所选行的边数，调用会从设备回读一次总长度来申请输出；与 `csr_get_data` 一样，这次回读是调用内唯一的一次同步。
+- `data` 按原始元素宽度拷贝，因此 float16、bfloat16、float32、float64 与各整数 dtype（含无符号）均可；`data` 不支持 autograd，`requires_grad=True` 会直接报错，需先调用 `.detach()`。
+- 与 `csr_slice_rows` 的区别：本算子只产出拼接过的一维条目值，不构造输出 `indptr`，且 `data` 不限于索引 dtype。
+- A2/A3 使用 `arch22` AIV 内核（按行分片、每行一次块拷贝，超长行分段）；950 使用 `arch35` SIMT 内核（一线程一片行）。调用在当前 NPU stream 上异步执行。
+
+---
+
 ### gather_csr - CSR 分段展开
 
 **函数签名：**
