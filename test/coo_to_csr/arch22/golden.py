@@ -22,16 +22,13 @@ def coo_to_csr_reference(row, col, num_rows, data=None):
     keep their input order; without ``data`` the output data is the global edge
     id of every entry (i.e. the permutation itself).
     """
-    row = torch.as_tensor(row, dtype=torch.int64)
-    col = torch.as_tensor(col, dtype=torch.int64)
-    if row.numel() == 0:
-        order = torch.zeros(0, dtype=torch.int64)
-        counts = torch.zeros(num_rows, dtype=torch.int64)
-    else:
-        order = torch.argsort(row, stable=True)
-        counts = torch.bincount(row, minlength=num_rows)
-    indptr = torch.cat([torch.zeros(1, dtype=torch.int64), counts.cumsum(0)])
-    out_data = order if data is None else torch.as_tensor(data, dtype=torch.int64)[order]
+    dtype = row.dtype if isinstance(row, torch.Tensor) else torch.int64
+    row = torch.as_tensor(row, dtype=dtype)
+    col = torch.as_tensor(col, dtype=dtype)
+    order = torch.argsort(row, stable=True)
+    counts = torch.bincount(row, minlength=num_rows)
+    indptr = torch.cat([row.new_zeros(1), counts.cumsum(0, dtype=dtype)])
+    out_data = order.to(dtype) if data is None else torch.as_tensor(data, dtype=dtype)[order]
     return indptr, col[order], out_data
 
 

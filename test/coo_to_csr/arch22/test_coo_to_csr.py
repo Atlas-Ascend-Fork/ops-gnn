@@ -30,11 +30,13 @@ _golden = _load_golden()
 
 def run(npu_api, row, col, num_rows, data=None, dtype=None):
     """Call the operator on NPU and bring the three outputs back to the host."""
-    row = torch.as_tensor(row).to(dtype or torch.int64)
-    col = torch.as_tensor(col).to(dtype or torch.int64)
+    if dtype is None:
+        dtype = row.dtype if isinstance(row, torch.Tensor) else torch.int64
+    row = torch.as_tensor(row, dtype=dtype)
+    col = torch.as_tensor(col, dtype=dtype)
     data_npu = None
     if data is not None:
-        data = torch.as_tensor(data).to(dtype or torch.int64)
+        data = torch.as_tensor(data, dtype=dtype)
         data_npu = data.npu()
     indptr, indices, out_data = npu_api.coo_to_csr(
         row.npu(), col.npu(), num_rows, data_npu)
@@ -42,14 +44,7 @@ def run(npu_api, row, col, num_rows, data=None, dtype=None):
 
 
 def assert_matches(got, expected):
-    indptr, indices, out_data = got
-    exp_ptr, exp_idx, exp_data = expected
-    if not torch.equal(indptr, exp_ptr):
-        raise AssertionError(f"indptr {indptr.tolist()} != {exp_ptr.tolist()}")
-    if not torch.equal(indices, exp_idx):
-        raise AssertionError(f"indices {indices.tolist()} != {exp_idx.tolist()}")
-    if not torch.equal(out_data, exp_data):
-        raise AssertionError(f"data {out_data.tolist()} != {exp_data.tolist()}")
+    torch.testing.assert_close(got, expected, rtol=0, atol=0)
 
 
 # (row ids, column ids, number of rows). Row ids must lie in [0, num_rows).
@@ -93,11 +88,10 @@ class TestCooToCsr:
         pytest.param([], [], 6, id="empty"),
     ])
     def test_index_dtype(self, npu_api, dtype, row, col, num_rows):
-        got = run(npu_api, row, col, num_rows, dtype=dtype)
+        row = torch.tensor(row, dtype=dtype)
+        got = run(npu_api, row, col, num_rows)
         expected = _golden.coo_to_csr_reference(row, col, num_rows)
         assert_matches(got, expected)
-        if got[0].dtype != dtype:
-            raise AssertionError(f"indptr dtype {got[0].dtype} != {dtype}")
 
     @pytest.mark.npu
     @pytest.mark.parametrize("dtype", [torch.int32, torch.int64])
@@ -107,11 +101,12 @@ class TestCooToCsr:
         pytest.param([], [], 3, [], id="empty"),
     ])
     def test_explicit_data(self, npu_api, dtype, row, col, num_rows, data):
-        got = run(npu_api, row, col, num_rows, data=data, dtype=dtype)
+        row = torch.tensor(row, dtype=dtype)
+        got = run(npu_api, row, col, num_rows, data=data)
         expected = _golden.coo_to_csr_reference(row, col, num_rows, data)
         assert_matches(got, expected)
         # Without data the same conversion must emit the edge ids.
-        got_iota = run(npu_api, row, col, num_rows, dtype=dtype)
+        got_iota = run(npu_api, row, col, num_rows)
         expected_iota = _golden.coo_to_csr_reference(row, col, num_rows)
         assert_matches(got_iota, expected_iota)
 
