@@ -38,6 +38,7 @@
 #include "backward_segment_cmp/op_host/backward_segment_cmp.h"
 #include "binary_elewise/op_host/binary_elewise.h"
 #include "coo_get_data/op_host/coo_get_data.h"
+#include "coo_get_data_and_indices/op_host/coo_get_data_and_indices.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
@@ -495,6 +496,15 @@ void BindCooGetData(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// Native multi-match COO edge lookup (backs g.edge_ids with all matches).
+void BindCooGetDataAndIndices(py::module_& m)
+{
+    m.def("coo_get_data_and_indices", &opsgnn::coo_get_data_and_indices, py::arg("row"), py::arg("col"),
+          py::arg("rows"), py::arg("cols"), py::arg("data") = py::none(),
+          "Return every matching COO (row, col, data) entry on NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindCsrOps(py::module_& m)
 {
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
@@ -603,6 +613,7 @@ void BindArch22(py::module_& m)
     RegisterSpadd(m);
     RegisterSpspmm(m);
     BindCooGetData(m);
+    BindCooGetDataAndIndices(m);
     RegisterFps(m);
 }
 

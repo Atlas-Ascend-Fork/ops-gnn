@@ -968,6 +968,72 @@ eids = ops_gnn.coo_get_data(row, col, rows, cols)
 
 ---
 
+### coo_get_data_and_indices — COO 多边查询
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def coo_get_data_and_indices(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor, Tensor]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| row | Tensor | 输入 | 1-D NPU int32/int64 COO 源节点 id，长度 E |
+| col | Tensor | 输入 | 1-D NPU int32/int64 COO 目标节点 id，长度 E，dtype/device 与 `row` 一致 |
+| rows | Tensor | 输入 | 1-D NPU 查询源节点 id，dtype/device 与 `row` 一致 |
+| cols | Tensor | 输入 | 1-D NPU 查询目标节点 id，dtype/device 与 `row` 一致 |
+| data | Tensor | 输入（可选） | 1-D NPU 边数据，长度 E，dtype/device 与 `row` 一致；省略或为空时返回全局边号 |
+
+**返回值说明：**
+
+返回三元组 `(out_rows, out_cols, out_data)`。三个张量均为 1-D NPU 张量，dtype 与 `row` 一致，长度等于匹配到的边数；无任何匹配时三者均为空张量。
+
+**功能说明：**
+
+对齐 DGL `aten::COOGetDataAndIndices` 语义：对每个查询 `(rows[i], cols[i])` 返回 COO 中**所有**匹配边，输出顺序为查询顺序升序、同一查询内按 COO 存储顺序升序。重复查询会重复输出，重复的 COO 项也会全部返回。`rows`/`cols` 长度为 1 的一侧会广播。
+
+实现为两段式：先在设备上统计每个 block 的匹配数，Host 前缀和后分配输出，再在设备上 scatter 写入。因此调用会在统计段后同步一次以读取计数，不是全异步。
+
+**注意事项：**
+
+- `rows`/`cols` 长度必须相同，或其中一侧长度为 1 进行广播；两侧必须同时为空或同时非空。
+- `row`/`col` 的边数不超过 `INT32_MAX`；`data` 非空时必须与边数一致。
+- 与 DGL NPU 实现一致，`rows`/`cols` 的取值不在 Host 上做范围校验；越界查询只会匹配不到边。
+- 并行度按 `查询数 × 边数` 的比较量估算（每个 block 至少负责 1 个查询，因此以查询数封顶）；结果先暂存 UB，再由 `DataCopyPad` 写出，避免相邻 block 跨 cache line 的标量写丢数据。
+- 复杂度为 `O(E × 查询数)`；大图高频查询建议后续使用排序/索引优化路径。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 0, 1, 0], device='npu')
+col = torch.tensor([1, 1, 0, 1], device='npu')
+rows = torch.tensor([0, 1], device='npu')
+cols = torch.tensor([1, 0], device='npu')
+out_rows, out_cols, out_data = ops_gnn.coo_get_data_and_indices(row, col, rows, cols)
+# out_rows: tensor([0, 0, 0, 1], device='npu:0')
+# out_cols: tensor([1, 1, 1, 0], device='npu:0')
+# out_data: tensor([0, 1, 3, 2], device='npu:0')
+```
+
+---
+
 ### binary_elewise_l — 整数张量与标量逐元素比较
 
 **产品支持情况：**

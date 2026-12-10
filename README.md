@@ -209,6 +209,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `graclus_cluster` | 图贪心聚类 | NPU / CPU float64 回退 | [graclus_cluster — 图贪心聚类](docs/zh/api_reference.md#graclus_cluster--图贪心聚类) |
 | `ind2ptr` | 有序行索引转 CSR 行指针（对齐 torch_sparse） | NPU | [ind2ptr — 行索引转 CSR 行指针](docs/zh/api_reference.md#ind2ptr--行索引转-csr-行指针) |
 | `coo_get_data` | 按 (row, col) 查询首个匹配 COO 边（对齐 DGL `COOGetData`） | NPU（A2/A3，arch22） | [coo_get_data — COO 边对查询](docs/zh/api_reference.md#coo_get_data--coo-边对查询) |
+| `coo_get_data_and_indices` | 按 (row, col) 查询全部匹配 COO 边并返回 (row, col, data)（对齐 DGL `COOGetDataAndIndices`） | NPU（A2/A3，arch22） | [coo_get_data_and_indices — COO 多边查询](docs/zh/api_reference.md#coo_get_data_and_indices--coo-多边查询) |
 | `ptr2ind` | CSR 行指针转行索引（对齐 torch_sparse） | NPU | [ptr2ind — CSR 行指针转行索引](docs/zh/api_reference.md#ptr2ind--csr-行指针转行索引) |
 | `csr_transpose` | CSR 结构转置为 CSC（torch_sparse `transpose` 的结构部分） | NPU（A2/A3、950） | [csr_transpose — CSR 结构转置](docs/zh/api_reference.md#csr_transpose--csr-结构转置) |
 | `csr_get_row_nnz` | CSR 每行非零元个数（入度/行长度） | NPU（A2/A3，arch22） | [csr_get_row_nnz — CSR 每行非零元个数](docs/zh/api_reference.md#csr_get_row_nnz--csr-每行非零元个数) |

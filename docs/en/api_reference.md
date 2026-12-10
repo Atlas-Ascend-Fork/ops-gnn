@@ -1047,6 +1047,72 @@ eids = ops_gnn.coo_get_data(row, col, rows, cols)
 
 ---
 
+### coo_get_data_and_indices — COO Multi-Edge Lookup
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def coo_get_data_and_indices(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor, Tensor]:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| row | Tensor | Input | 1-D NPU int32/int64 COO source-node ids of length E |
+| col | Tensor | Input | 1-D NPU int32/int64 COO destination-node ids of length E, same dtype/device as `row` |
+| rows | Tensor | Input | 1-D NPU query source ids, same dtype/device as `row` |
+| cols | Tensor | Input | 1-D NPU query destination ids, same dtype/device as `row` |
+| data | Tensor | Input (optional) | 1-D NPU edge data of length E, same dtype/device as `row`; omitted or empty returns the global edge index |
+
+**Returns:**
+
+A tuple `(out_rows, out_cols, out_data)`. All three are 1-D NPU tensors with the same dtype as `row` and length equal to the number of matches; all three are empty when nothing matches.
+
+**Description:**
+
+Matches DGL `aten::COOGetDataAndIndices` semantics: every COO edge matching each `(rows[i], cols[i])` query is returned, in query order and, within one query, in COO storage order. Duplicate queries are repeated and duplicate COO pairs are all returned. A size-1 `rows`/`cols` side broadcasts.
+
+The implementation is two-pass: a device count pass, a host prefix sum to size the outputs, then a device scatter pass. The call therefore synchronizes after the count pass to read the per-block counts and is not fully asynchronous.
+
+**Notes:**
+
+- `rows`/`cols` must have equal lengths, or one side has length 1 and broadcasts; both sides must be empty together or non-empty together.
+- The COO edge count must not exceed `INT32_MAX`; non-empty `data` must hold one value per edge.
+- As in the DGL NPU implementation, `rows`/`cols` values are not range-checked on the host; an out-of-range query simply matches no edge.
+- The grid follows the `queries × edges` comparison volume (capped by the query count because every block owns at least one query); matches are staged in UB and written with `DataCopyPad`, so adjacent blocks never scalar-write the same cache line.
+- Complexity is `O(E × queries)`; large graphs with frequent lookups should use a future sorted/indexed fast path.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 0, 1, 0], device='npu')
+col = torch.tensor([1, 1, 0, 1], device='npu')
+rows = torch.tensor([0, 1], device='npu')
+cols = torch.tensor([1, 0], device='npu')
+out_rows, out_cols, out_data = ops_gnn.coo_get_data_and_indices(row, col, rows, cols)
+# out_rows: tensor([0, 0, 0, 1], device='npu:0')
+# out_cols: tensor([1, 1, 1, 0], device='npu:0')
+# out_data: tensor([0, 1, 3, 2], device='npu:0')
+```
+
+---
+
 ### binary_elewise_l — Integer Tensor vs Scalar Elementwise Compare
 
 **Supported products:**
