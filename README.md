@@ -215,6 +215,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `csr_get_row_nnz` | CSR 每行非零元个数（入度/行长度） | NPU（A2/A3，arch22） | [csr_get_row_nnz — CSR 每行非零元个数](docs/zh/api_reference.md#csr_get_row_nnz--csr-每行非零元个数) |
 | `csr_slice_rows` | 按行列表或连续行区间切分 CSR，输出 CSR | NPU（A2/A3，arch22） | [csr_slice_rows — CSR 行切分](docs/zh/api_reference.md#csr_slice_rows--csr-行切分) |
 | `csr_get_data` | CSR 边对查询：按 (row, col) 返回首个匹配条目的值（对齐 DGL `CSRGetData`） | NPU（A2/A3 arch22；950 arch35） | [csr_get_data — CSR 边对查询](docs/zh/api_reference.md#csr_get_data--csr-边对查询) |
+| `csr_get_data_and_indices` | CSR 边对查询：返回所有匹配条目的全局边号与值（ops_gnn 扩展接口，非 DGL 三元组） | NPU（A2/A3 arch22；950 arch35） | [csr_get_data_and_indices — CSR 全匹配查询](docs/zh/api_reference.md#csr_get_data_and_indices--csr-全匹配查询) |
 | `csr_get_row_data` | CSR 行取值：按行号拼接所选行的全部条目值（对齐 DGL `CSRGetRowData`） | NPU（A2/A3 arch22；950 arch35） | [csr_get_row_data — CSR 行取值拼接](docs/zh/api_reference.md#csr_get_row_data--csr-行取值拼接) |
 | `index_sort` | 稳定索引排序，返回排序结果与置换（对齐 PyG） | NPU（A2/A3、950） | [index_sort — 稳定索引排序](docs/zh/api_reference.md#index_sort--稳定索引排序) |
 | `sort_edge_index` | COO 边表按源/目标节点排序并搬移边属性（对齐 PyG） | NPU（A2/A3、950） | [sort_edge_index — COO 边表排序](docs/zh/api_reference.md#sort_edge_index--coo-边表排序) |

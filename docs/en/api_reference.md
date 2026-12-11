@@ -1758,6 +1758,103 @@ print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -
 
 ---
 
+### csr_get_data_and_indices — CSR Full-Match Lookup
+
+**Signature:**
+
+```python
+def csr_get_data_and_indices(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor]:
+```
+
+For every `(rows[i], cols[i])` query the operator returns **all** stored entries
+of CSR row `rows[i]` whose column equals `cols[i]`, in storage order. Duplicate
+edges are all kept rather than collapsed.
+
+This is an ops_gnn extension: it returns `(out_edge_ids, out_data)` instead of the
+`(matched_rows, matched_cols, data_or_edge_ids)` triple of the DGL CPU/Ascend
+`CSRGetDataAndIndices`. To rebuild the `(eu, ev, e)` of DGL
+`edge_ids(..., return_uv=True)`, pass the per-entry source-node array as `data`;
+then `eu = out_data`, `ev = indices[out_edge_ids]` and `e = out_edge_ids`.
+Without `data`, `out_data` repeats `out_edge_ids`.
+
+`rows` and `cols` must have the same length, or exactly one side may hold a
+single id that is broadcast; two unequal sides both larger than one are rejected.
+The pairs are grouped in query order:
+
+```text
+out_edge_ids[k], out_data[k] = (edge, data[edge])   # with data
+out_edge_ids[k], out_data[k] = (edge, edge)         # without data
+```
+
+A query whose row falls outside `[0, num_rows)`, or whose row holds no matching
+column, contributes no element and does not raise. This differs from the DGL
+reference, which rejects out-of-range `rows` / `cols`; this operator keeps the
+"no match" semantics of the `csr_get_data` family.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `indptr` | Tensor | 1-D int32/int64 boundary array of length `num_rows + 1` on the NPU; it must start at 0, end at `indices.numel()` and be non-decreasing |
+| `indices` | Tensor | 1-D int32/int64 edge columns, same dtype and device as `indptr` |
+| `rows` | Tensor | 1-D int32/int64 query rows, same dtype and device as `indices` |
+| `cols` | Tensor | 1-D int32/int64 query columns, same dtype and device as `rows` |
+| `data` | OptTensor | Optional 1-D per-entry values with `indices.numel()` elements; its dtype selects the dtype of the second result and may be any real type with 1, 2, 4 or 8 byte elements; complex types (complex32/complex64/complex128) are rejected and it must not require grad |
+
+**Returns**: `(out_edge_ids, out_data)`, two 1-D tensors of equal length holding
+the total number of matches. `out_edge_ids` holds global edge ids in the index
+dtype; `out_data` uses the dtype of `data`, or repeats the edge ids when `data`
+is omitted. An empty query side, an empty matrix or a query set without any match
+yields two empty tensors. `(0, 1)` / `(1, 0)` broadcast to an empty result, while
+`(0, N>1)` / `(N>1, 0)` are rejected as a length mismatch.
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2, 3], dtype=torch.int64, device="npu")
+cols = torch.tensor([5, 8, 9, 0], dtype=torch.int64, device="npu")
+edge_ids, values = ops_gnn.csr_get_data_and_indices(indptr, indices, rows, cols)
+print(edge_ids)   # tensor([0, 2, 5]); row 0 holds column 5 twice (edges 0, 2), row 2 holds column 9 as edge 5
+print(values)     # tensor([0, 2, 5]); equals the edge ids without data
+```
+
+**Limitations**
+
+- int32/int64 indices only; `indptr`, `indices`, `rows` and `cols` must share one
+  dtype and device.
+- `indptr` is validated on the host: it must start at 0, end at
+  `indices.numel()` and be non-decreasing. A malformed array is rejected before
+  the kernel can read out of bounds.
+- Columns do not need to be sorted: the row range is scanned in storage order and
+  every equal column is kept. A row outside `[0, num_rows)` matches nothing and
+  is never read.
+- The output length is counted on the device and read back once; both results are
+  allocated from that total before the copy pass runs asynchronously. The metadata
+  check (`.cpu()`) and the length read-back (`total.item()`) each synchronize once,
+  and a non-contiguous input adds one synchronization before and one after the
+  copy, so the call is not fully asynchronous.
+- The output length (the total match count of all queries) is capped at
+  2^32 - 1 elements; a larger expansion is rejected instead of truncated.
+- The edge ids are global storage offsets, so they can feed `index_select` and
+  other per-edge operators directly.
+- `data` is copied by its raw element width, so float16, bfloat16, float32,
+  float64 and integer data types are accepted.
+- Autograd is not supported: `data` with `requires_grad=True` is rejected and
+  must be detached first.
+- A2/A3 use the `arch22` AIV kernel (query striping with UB staging and block
+  copies); 950 uses the `arch35` SIMT kernel, where every thread owns a stripe of
+  the queries and scans each row once. The arch22 kernel is shared by A2 and A3;
+  validation covers A2 and 950, while A3 has no separate device run.
+
+---
+
 ### csr_get_row_data — CSR Row Gather
 
 **Signature:**

@@ -18,6 +18,7 @@
 
 #include "c10/core/DeviceGuard.h"
 #include "common/aiv_launch_utils.h"
+#include "common/csr_lookup_host.h"
 #include "torch_npu/csrc/core/npu/NPUStream.h"
 
 namespace opsgnn {
@@ -25,110 +26,14 @@ namespace {
 
 const char* const API_NAME = "csr_get_data";
 
-bool IsIndexDtype(const torch::Tensor& tensor)
-{
-    return tensor.scalar_type() == at::kInt || tensor.scalar_type() == at::kLong;
-}
-
-void CheckIndexTensor(const torch::Tensor& tensor, const char* name)
-{
-    TORCH_CHECK(tensor.dim() == 1, API_NAME, ": ", name, " must be a 1-D tensor");
-    TORCH_CHECK(IsIndexDtype(tensor), API_NAME, ": ", name,
-                " must use an int32 or int64 dtype");
-    TORCH_CHECK(tensor.device().type() == c10::DeviceType::PrivateUse1, API_NAME, ": ", name,
-                " must be on the NPU device");
-}
-
-// Shape, dtype and device of the four index arrays and of the stored entries.
-void CheckInputs(const torch::Tensor& indptr, const torch::Tensor& indices,
-                 const torch::Tensor& rows, const torch::Tensor& cols)
-{
-    CheckIndexTensor(indptr, "indptr");
-    CheckIndexTensor(indices, "indices");
-    CheckIndexTensor(rows, "rows");
-    CheckIndexTensor(cols, "cols");
-    TORCH_CHECK(indptr.scalar_type() == indices.scalar_type(), API_NAME,
-                ": indptr and indices must share one int32 or int64 dtype");
-    TORCH_CHECK(rows.scalar_type() == indices.scalar_type(), API_NAME,
-                ": rows must share the int32/int64 dtype of indices");
-    TORCH_CHECK(cols.scalar_type() == indices.scalar_type(), API_NAME,
-                ": cols must share the int32/int64 dtype of indices");
-    TORCH_CHECK(indptr.device() == indices.device() && rows.device() == indices.device() &&
-                    cols.device() == indices.device(),
-                API_NAME, ": indptr, indices, rows and cols must be on the same NPU device");
-    TORCH_CHECK(indptr.numel() >= 1, API_NAME, ": indptr must hold at least one boundary");
-    TORCH_CHECK(indptr.numel() - 1 <= std::numeric_limits<uint32_t>::max(), API_NAME,
-                ": the matrix has too many rows for the 32-bit kernel arguments");
-    TORCH_CHECK(indices.numel() <= std::numeric_limits<uint32_t>::max(), API_NAME,
-                ": the matrix has too many stored entries for the 32-bit kernel arguments");
-    if (indices.scalar_type() == at::kInt) {
-        TORCH_CHECK(indices.numel() <= std::numeric_limits<int32_t>::max(), API_NAME,
-                    ": nnz ", indices.numel(), " exceeds the int32 index range");
-    }
-}
-
-// Type of one output element: the `data` dtype when present, else the index dtype.
-struct ValueSpec {
-    bool hasData = false;
-    torch::Tensor tensor;
-    at::ScalarType dtype;
-    int64_t bytes;
-};
-
-ValueSpec ResolveValue(const std::optional<torch::Tensor>& data,
-                       const torch::Tensor& indices)
-{
-    ValueSpec spec{false, torch::Tensor(), indices.scalar_type(), indices.element_size()};
-    if (!data.has_value() || !data->defined()) {
-        return spec;
-    }
-    const torch::Tensor& tensor = *data;
-    TORCH_CHECK(tensor.dim() == 1, API_NAME, ": data must be a 1-D tensor");
-    TORCH_CHECK(tensor.device() == indices.device(), API_NAME,
-                ": data must be on the same NPU device as indices");
-    TORCH_CHECK(tensor.numel() == indices.numel(), API_NAME,
-                ": data must hold one value per stored entry, got ", tensor.numel(),
-                " for ", indices.numel(), " entries");
-    TORCH_CHECK(tensor.scalar_type() != at::kComplexFloat &&
-                    tensor.scalar_type() != at::kComplexDouble,
-                API_NAME, ": data must use a real dtype");
-    TORCH_CHECK(!tensor.requires_grad(), API_NAME, ": autograd is not supported for data");
-    const int64_t valueBytes = tensor.element_size();
-    TORCH_CHECK(valueBytes == 1 || valueBytes == 2 || valueBytes == 4 || valueBytes == 8,
-                API_NAME, ": unsupported data element size ", valueBytes,
-                " bytes; expected 1, 2, 4 or 8");
-    spec.hasData = true;
-    spec.tensor = tensor;
-    spec.dtype = tensor.scalar_type();
-    spec.bytes = valueBytes;
-    return spec;
-}
-
-// A malformed boundary array would let the kernel read `indices` out of bounds
-// or walk a negative row range, so reject it on the host before launching. The
-// boundary values and the ordering flag are gathered on the device first, so a
-// single host read-back covers every check instead of one synchronization per
-// value.
-void CheckCsrMetadata(const torch::Tensor& indptr, const torch::Tensor& indices)
-{
-    const int64_t numRows = indptr.numel() - 1;
-    torch::Tensor summary;
-    if (numRows > 0) {
-        const auto first = indptr.narrow(0, 0, 1).to(at::kLong);
-        const auto last = indptr.narrow(0, numRows, 1).to(at::kLong);
-        const auto ordered = (indptr.narrow(0, 1, numRows) >= indptr.narrow(0, 0, numRows))
-                                 .all().to(at::kLong).reshape({1});
-        summary = at::stack({first, last, ordered}).cpu();
-    } else {
-        const auto only = indptr.narrow(0, 0, 1).to(at::kLong);
-        summary = at::stack({only, only, at::ones({1}, only.options())}).cpu();
-    }
-    const int64_t* values = summary.data_ptr<int64_t>();
-    TORCH_CHECK(values[0] == 0, API_NAME, ": indptr must start at 0, got ", values[0]);
-    TORCH_CHECK(values[1] == indices.numel(), API_NAME,
-                ": indptr must end at indices.numel() = ", indices.numel(), ", got ", values[1]);
-    TORCH_CHECK(values[2] != 0, API_NAME, ": indptr must be non-decreasing");
-}
+// The CSR point-query operators share their host validation, value-spec and
+// staging helpers; the operator name below keeps the error messages explicit.
+using csr_lookup::CheckCsrMetadata;
+using csr_lookup::CheckInputs;
+using csr_lookup::ContiguousInputs;
+using csr_lookup::MakeContiguous;
+using csr_lookup::ResolveValue;
+using csr_lookup::ValueSpec;
 
 // Bit pattern of `fillValue` in the output element type. Integer dtypes wrap
 // like a C cast instead of going through the checked tensor conversion, so the
@@ -177,39 +82,6 @@ uint64_t FillBits(at::ScalarType valueDtype, int64_t valueBytes, double fillValu
                         " bytes; expected 1, 2, 4 or 8");
     }
     return 0;
-}
-
-// The kernel reads plain contiguous pointers, so non-contiguous inputs are
-// copied into temporaries owned by this call.
-struct ContiguousInputs {
-    torch::Tensor bounds;
-    torch::Tensor columns;
-    torch::Tensor rowIds;
-    torch::Tensor colIds;
-    std::optional<torch::Tensor> values;
-    bool copied = false;
-};
-
-ContiguousInputs MakeContiguous(const torch::Tensor& indptr, const torch::Tensor& indices,
-                                const torch::Tensor& rows, const torch::Tensor& cols,
-                                const ValueSpec& value)
-{
-    ContiguousInputs inputs;
-    auto keep = [&inputs](const torch::Tensor& tensor) {
-        if (tensor.is_contiguous()) {
-            return tensor;
-        }
-        inputs.copied = true;
-        return tensor.contiguous();
-    };
-    inputs.bounds = keep(indptr);
-    inputs.columns = keep(indices);
-    inputs.rowIds = keep(rows);
-    inputs.colIds = keep(cols);
-    if (value.hasData) {
-        inputs.values = keep(value.tensor);
-    }
-    return inputs;
 }
 
 template <typename IdxT, typename ValT>
@@ -281,20 +153,20 @@ torch::Tensor CsrGetData(const torch::Tensor& indptr, const torch::Tensor& indic
                          const torch::Tensor& rows, const torch::Tensor& cols,
                          const std::optional<torch::Tensor>& data, double fillValue)
 {
-    CheckInputs(indptr, indices, rows, cols);
+    CheckInputs(indptr, indices, rows, cols, API_NAME);
     const int64_t rowLen = rows.numel();
     const int64_t colLen = cols.numel();
     TORCH_CHECK(rowLen == colLen || rowLen == 1 || colLen == 1, API_NAME,
                 ": rows and cols must have the same length, or one side must hold a single id, got ",
                 rowLen, " and ", colLen);
-    const ValueSpec value = ResolveValue(data, indices);
+    const ValueSpec value = ResolveValue(data, indices, API_NAME);
     const int64_t numQueries =
         (rowLen == 0 || colLen == 0) ? 0 : std::max(rowLen, colLen);
     TORCH_CHECK(numQueries <= std::numeric_limits<uint32_t>::max(), API_NAME,
                 ": the query list is too long for the 32-bit kernel arguments");
 
     c10::DeviceGuard guard(indices.device());
-    CheckCsrMetadata(indptr, indices);
+    CheckCsrMetadata(indptr, indices, API_NAME);
 
     auto out = torch::empty({numQueries}, indices.options().dtype(value.dtype));
     if (numQueries == 0) {

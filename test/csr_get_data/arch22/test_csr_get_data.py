@@ -41,22 +41,11 @@ def op(npu_api):
     return npu_api.csr_get_data
 
 
-def _matrix(num_rows, seed, dtype=torch.int64, num_cols=17, max_degree=8):
-    generator = torch.Generator().manual_seed(seed)
-    degrees = torch.randint(0, max_degree + 1, (num_rows,), generator=generator,
-                            dtype=torch.int64)
-    indptr = torch.cat([torch.zeros(1, dtype=torch.int64), degrees.cumsum(0)])
-    nnz = int(indptr[-1])
-    indices = torch.randint(0, num_cols, (nnz,), generator=generator, dtype=torch.int64)
-    return indptr.to(dtype), indices.to(dtype)
-
-
-def _check(got, want):
-    if tuple(got.shape) != tuple(want.shape):
-        raise AssertionError(f"shape {tuple(got.shape)} != {tuple(want.shape)}")
-    if got.dtype != want.dtype:
-        raise AssertionError(f"dtype {got.dtype} != {want.dtype}")
-    torch.testing.assert_close(got.detach().cpu(), want, rtol=0, atol=0, equal_nan=True)
+_CASES = runpy.run_path(str(Path(__file__).resolve().parents[2] / "common" / "csr_query_cases.py"))
+_matrix = _CASES["matrix"]
+_check = _CASES["check"]
+_BAD_CSR_CASES = _CASES["BAD_CSR_CASES"]
+_check_bad_csr = _CASES["check_bad_csr"]
 
 
 @pytest.mark.parametrize("idtype", [torch.int32, torch.int64])
@@ -249,19 +238,9 @@ def test_non_contiguous_data(op):
     _check(got, torch.tensor([0, -1, 10], dtype=torch.int64))
 
 
-@pytest.mark.parametrize("indptr,indices", [
-    ([1, 3], [0, 1]),
-    ([0, 5], [0, 1, 2]),
-    ([0, 3, 2, 5], [0, 1, 2, 3, 4]),
-])
+@pytest.mark.parametrize("indptr,indices", _BAD_CSR_CASES)
 def test_rejects_bad_csr_metadata(op, indptr, indices):
-    dev = _device()
-    bounds = torch.tensor(indptr, dtype=torch.int64, device=dev)
-    columns = torch.tensor(indices, dtype=torch.int64, device=dev)
-    rows = torch.tensor([0], dtype=torch.int64, device=dev)
-    cols = torch.tensor([0], dtype=torch.int64, device=dev)
-    with pytest.raises(RuntimeError, match="indptr must"):
-        op(bounds, columns, rows, cols)
+    _check_bad_csr(op, indptr, indices)
 
 
 def test_rejects_length_mismatch(op):
@@ -307,4 +286,20 @@ def test_rejects_cpu_data(op):
     cols = torch.tensor([0], dtype=torch.int64, device=dev)
     data = torch.zeros(indices.numel(), dtype=torch.int64)
     with pytest.raises(RuntimeError, match="same NPU device"):
+        op(indptr.to(dev), indices.to(dev), rows, cols, data)
+
+
+@pytest.mark.parametrize("dtype", [torch.complex32, torch.complex64, torch.complex128])
+def test_rejects_complex_data(op, dtype):
+    dev = _device()
+    indptr, indices = _matrix(8, 14)
+    rows = torch.tensor([0], dtype=torch.int64, device=dev)
+    cols = torch.tensor([0], dtype=torch.int64, device=dev)
+    if dtype == torch.complex32:
+        # The NPU stack cannot allocate DT_COMPLEX32 directly, but a float16 pair
+        # viewed as complex32 has the same 4-byte layout the kernel would copy.
+        data = torch.zeros(2 * indices.numel(), dtype=torch.float16, device=dev).view(dtype)
+    else:
+        data = torch.zeros(indices.numel(), dtype=dtype, device=dev)
+    with pytest.raises(RuntimeError, match="real dtype"):
         op(indptr.to(dev), indices.to(dev), rows, cols, data)

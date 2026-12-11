@@ -1647,6 +1647,81 @@ print(ops_gnn.csr_get_data(indptr, indices, rows, cols))   # tensor([0, -1, 5, -
 
 ---
 
+### csr_get_data_and_indices — CSR 全匹配查询
+
+**函数签名：**
+
+```python
+def csr_get_data_and_indices(
+    indptr: Tensor,
+    indices: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+    data: Optional[Tensor] = None,
+) -> Tuple[Tensor, Tensor]:
+```
+
+对每个 `(rows[i], cols[i])` 查询，返回 CSR 第 `rows[i]` 行中**所有**列号等于 `cols[i]`
+的存储条目，按行内存储顺序排列。重复边全部返回。
+
+本接口是 ops_gnn 的扩展接口：返回 `(out_edge_ids, out_data)` 两个数组，而不是 DGL
+CPU/Ascend `CSRGetDataAndIndices` 的 `(matched_rows, matched_cols, data_or_edge_ids)`
+三元组。需要对齐 DGL `edge_ids(..., return_uv=True)` 的 `(eu, ev, e)` 时，把每条存储
+边的源节点数组作为 `data` 传入，则 `eu = out_data`、`ev = indices[out_edge_ids]`、
+`e = out_edge_ids`；未提供 `data` 时 `out_data` 与 `out_edge_ids` 相同。
+
+`rows` 与 `cols` 长度必须相同，或恰好一侧长度为 1 时广播；两侧长度不等且都大于 1 时
+直接报错。结果按查询顺序分组：
+
+```text
+out_edge_ids[k], out_data[k] = (edge, data[edge])   # 提供 data 时
+out_edge_ids[k], out_data[k] = (edge, edge)         # 未提供 data 时
+```
+
+`rows[i]` 越界（小于 0 或不小于 `num_rows`）或该行列号无匹配时贡献 0 个元素，不报错。
+注意这与 DGL 参考实现不同：DGL 对越界 `rows` / `cols` 会报错，本接口沿用
+`csr_get_data` 家族语义按无匹配处理。
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU；必须 0 开始、单调不减、末项等于 `indices.numel()` |
+| `indices` | Tensor | 1 维 int32/int64 列号，与 `indptr` 同 dtype、同设备 |
+| `rows` | Tensor | 1 维 int32/int64 查询行号，与 `indices` 同 dtype、同设备 |
+| `cols` | Tensor | 1 维 int32/int64 查询列号，与 `rows` 同 dtype、同设备 |
+| `data` | OptTensor | 可选 1 维条目值，长度等于 `indices.numel()`；dtype 决定第二个输出的 dtype，支持元素宽度为 1/2/4/8 字节的实数类型，不支持复数（含 complex32/complex64/complex128），不可携带梯度 |
+
+**返回值**：`(out_edge_ids, out_data)` 两个等长 1 维张量，长度为全部匹配数量。
+`out_edge_ids` 为全局边号，dtype 与 `indices` 一致；提供 `data` 时 `out_data` 的 dtype 与
+`data` 一致，否则重复边号。查询侧为空、矩阵为空或无任何匹配时返回两个空张量。
+`(0, 1)` / `(1, 0)` 按广播处理并返回空；`(0, N>1)` / `(N>1, 0)` 视为长度不匹配并报错。
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
+indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
+rows = torch.tensor([0, 0, 2, 3], dtype=torch.int64, device="npu")
+cols = torch.tensor([5, 8, 9, 0], dtype=torch.int64, device="npu")
+edge_ids, values = ops_gnn.csr_get_data_and_indices(indptr, indices, rows, cols)
+print(edge_ids)   # tensor([0, 2, 5])，行 0 的列 5 有两条（边号 0 与 2），行 2 的列 9 为边号 5
+print(values)     # tensor([0, 2, 5])，未提供 data 时与边号相同
+```
+
+**限制与说明**
+
+- 仅 int32/int64 索引；`indptr`、`indices`、`rows`、`cols` 必须同 dtype、同 NPU 设备。
+- `indptr` 在 Host 侧校验：首项为 0、末项等于 `indices.numel()`、单调不减；不满足时直接报错，避免内核越界读取。
+- 列号不要求有序：按行内存储顺序扫描并保留全部匹配；行号越界按无匹配处理，不读取该行。
+- 输出长度在设备侧统计后回读一次，据此分配两个结果张量，再异步发起拷贝，因此结果不需要 Host 预分配。元数据校验（`.cpu()`）与长度回读（`total.item()`）各会同步一次，非连续输入还会在拷贝前后各同步一次，因此该调用不是全异步。
+- 输出长度（全部查询的匹配总数）上限为 2^32 - 1 个元素，超过时直接报错，不会静默截断。
+- 边号输出为全局存储下标，可再用于 `index_select` 等按边取值的算子。
+- `data` 按原始元素宽度拷贝，因此 float16、bfloat16、float32、float64 与各整数 dtype 均可。
+- `data` 不支持 autograd：`requires_grad=True` 会直接报错，需先调用 `.detach()`。
+- A2/A3 使用 `arch22` AIV 内核（按查询分片、UB 暂存后块拷贝写回）；950 使用 `arch35` SIMT 内核（每个 SIMT 线程按查询分片，每个查询的行只扫描一次）。arch22 内核由 A2/A3 共用，当前实机验证覆盖 A2 与 950，A3 未单独实测。
+
+---
+
 ### csr_get_row_data — CSR 行取值拼接
 
 **函数签名：**
