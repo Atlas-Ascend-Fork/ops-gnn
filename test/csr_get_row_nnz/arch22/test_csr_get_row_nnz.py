@@ -9,8 +9,8 @@
 """csr_get_row_nnz tests for arch22 (dav-2201).
 
 Covers the golden semantics and the edge matrix: repeated/unsorted ids, ids
-outside the matrix, empty queries, unaligned lengths, the multi-core range and
-input validation.
+outside the matrix, empty queries, unaligned lengths, non-contiguous inputs, the
+multi-core range and input validation.
 """
 
 import os
@@ -52,9 +52,22 @@ def _indptr(num_rows: int, seed: int, dtype=torch.int64) -> torch.Tensor:
 
 
 def _assert_equal(got: torch.Tensor, expected: torch.Tensor):
-    assert got.shape == expected.shape
-    assert got.dtype == expected.dtype
+    if got.shape != expected.shape:
+        raise AssertionError(f"shape mismatch: got {tuple(got.shape)}, "
+                             f"expected {tuple(expected.shape)}")
+    if got.dtype != expected.dtype:
+        raise AssertionError(f"dtype mismatch: got {got.dtype}, expected {expected.dtype}")
     torch.testing.assert_close(got.detach().cpu(), expected, rtol=0, atol=0)
+
+
+def _strided_copy(tensor: torch.Tensor, stride: int) -> torch.Tensor:
+    """A non-contiguous view of ``tensor`` with gaps between its elements."""
+    padded = torch.empty(tensor.numel() * stride, dtype=tensor.dtype, device=tensor.device)
+    padded[::stride] = tensor
+    view = padded[::stride]
+    if view.is_contiguous():
+        raise AssertionError("the helper must produce a non-contiguous view")
+    return view
 
 
 @pytest.mark.parametrize("idtype", [torch.int32, torch.int64])
@@ -97,6 +110,17 @@ def test_csr_get_row_nnz_empty_matrix(op):
     dev = _device()
     indptr = torch.tensor([0], dtype=torch.int32, device=dev)
     ids = torch.tensor([0, 1], dtype=torch.int32, device=dev)
+    _assert_equal(op(indptr, ids), csr_get_row_nnz_reference(indptr, ids))
+
+
+@pytest.mark.parametrize("idtype", [torch.int32, torch.int64])
+def test_csr_get_row_nnz_non_contiguous(op, idtype):
+    """Both inputs may be strided views; the host copies them before launch."""
+    dev = _device()
+    num_rows = 96
+    indptr = _strided_copy(_indptr(num_rows, 7, idtype).to(dev), 2)
+    ids = _strided_copy(
+        torch.arange(-3, num_rows + 3, dtype=idtype, device=dev), 3)
     _assert_equal(op(indptr, ids), csr_get_row_nnz_reference(indptr, ids))
 
 

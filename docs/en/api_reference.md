@@ -1672,7 +1672,7 @@ out[i] = 0                                          # rows[i] outside the matrix
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU |
+| `indptr` | Tensor | Length-`num_rows + 1` 1-D int32/int64 boundary array, NPU; must start at 0 and never decrease |
 | `rows` | Tensor | 1-D int32/int64 ids on the same device with the same dtype; may repeat, be unsorted or out of range |
 
 **Returns**: row counts with the dtype of `rows`, shape `(len(rows),)`.
@@ -1691,9 +1691,15 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 - int32/int64 indices only; `indptr` and `rows` must share one dtype and device.
 - Ids outside the matrix (including negative ones) yield 0 instead of an error;
   repeated and unsorted ids are evaluated per position.
-- Results are staged in UB and written back with block copies; the call is
-  asynchronous on the current NPU stream.
-- Only the `arch22` (A2/A3, `dav-2201`) kernel is provided.
+- `indptr` must be a valid CSR pointer (first entry 0, never decreasing). The
+  operator only subtracts two boundaries and does not validate the values, so a
+  malformed pointer yields meaningless counts (negative on int64, wrapped on
+  int32) without an error; callers must provide a valid pointer.
+- arch22 stages the results in UB and writes them back with block copies, while
+  arch35 writes them from SIMT threads; the call is asynchronous on the current
+  NPU stream.
+- Native `arch22` (A2/A3, `dav-2201`) and `arch35` (950, `dav-3510`) kernels are
+  provided.
 
 ---
 

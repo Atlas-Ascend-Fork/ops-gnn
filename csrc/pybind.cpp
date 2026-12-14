@@ -32,6 +32,7 @@
 #include "csr_get_data/op_host/csr_get_data.h"
 #include "csr_get_data_and_indices/op_host/csr_get_data_and_indices.h"
 #include "csr_get_row_data/op_host/csr_get_row_data.h"
+#include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -48,7 +49,6 @@
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "csrmm/op_host/csrmm.h"
-#include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
@@ -551,9 +551,6 @@ void BindCsrOps(py::module_& m)
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
           py::arg("out") = py::none(), "Gather CSR (NPU)",
           py::call_guard<ExternalCsrProofBoundary>());
-    m.def("csr_get_row_nnz", &opsgnn::CsrGetRowNnz, py::arg("indptr"), py::arg("rows"),
-          "Per-row entry counts of a CSR matrix on Ascend NPU",
-          py::call_guard<py::gil_scoped_release>());
     m.def("csr_slice_rows", &opsgnn::CsrSliceRows, py::arg("indptr"), py::arg("indices"),
           py::arg("rows"), py::arg("data") = py::none(),
           "Slice a row list out of a CSR matrix on Ascend NPU",
@@ -778,6 +775,15 @@ void BindArch35(py::module_& m)
 }
 #endif
 
+// csr_get_row_nnz has a native kernel on both architectures, so it is bound
+// once here instead of in both architecture entry points.
+void BindCsrRowNnz(py::module_& m)
+{
+    m.def("csr_get_row_nnz", &opsgnn::CsrGetRowNnz, py::arg("indptr"), py::arg("rows"),
+          "Per-row entry counts of a CSR matrix on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 } // namespace
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
@@ -801,6 +807,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     // disjoint_union_coo now has a native kernel on both architectures, so the
     // binding is shared like the scatter family above.
     BindDisjointUnionCoo(m);
+    BindCsrRowNnz(m);
 #ifdef OPSGNN_WITH_EXPERIMENTAL
     m.def_submodule("experimental");
 #endif

@@ -1578,7 +1578,7 @@ out[i] = 0                                          # rows[i] 越界或为负
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU |
+| `indptr` | Tensor | 长度 `num_rows + 1` 的 1 维 int32/int64，NPU；须从 0 开始、单调不减 |
 | `rows` | Tensor | 1 维 int32/int64，与 `indptr` 同 dtype、同设备；可重复、无序、越界 |
 
 **返回值**：与 `rows` 同 dtype、形状 `(len(rows),)` 的行长度。
@@ -1596,8 +1596,9 @@ print(ops_gnn.csr_get_row_nnz(indptr, rows))   # tensor([2, 0, 3, 0], device='np
 
 - 仅 int32/int64 索引；`indptr` 与 `rows` 必须同 dtype、同 NPU 设备。
 - `rows` 中的越界 id（含负数）返回 0，不报错；重复与无序 id 按位置逐项计算。
-- 结果在 UB 内暂存后用块拷贝写回；调用在当前 NPU stream 上异步执行。
-- 当前仅提供 `arch22`（A2/A3，`dav-2201`）内核。
+- `indptr` 须为合法 CSR 行指针（首值为 0、逐元素非递减）；本算子只对两个边界做减法，不做值级校验，传入非法 `indptr` 会得到无意义结果（int64 可能为负、int32 可能回绕），不报错，需由调用方保证输入合法。
+- arch22 在 UB 内暂存结果后用块拷贝写回，arch35 由 SIMT 线程逐个写回；调用在当前 NPU stream 上异步执行。
+- 提供 `arch22`（A2/A3，`dav-2201`）与 `arch35`（950，`dav-3510`）原生内核。
 
 ---
 

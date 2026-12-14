@@ -10,7 +10,7 @@
 
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 
-#include "csr_get_row_nnz/op_kernel/arch22/csr_get_row_nnz.h"
+#include "csr_get_row_nnz/op_kernel/common/csr_get_row_nnz_launch.h"
 
 #include <cstdint>
 #include <limits>

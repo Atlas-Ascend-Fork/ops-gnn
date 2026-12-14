@@ -23,6 +23,7 @@ def csr_get_row_nnz(indptr: Tensor, rows: Tensor) -> Tensor:
     ----------
     indptr : Tensor
         1-D int32 or int64 boundary array of length ``num_rows + 1``, on the NPU.
+        It must start at 0 and never decrease.
     rows : Tensor
         1-D int32 or int64 row ids on the same NPU device and with the same
         dtype as ``indptr``. Ids may repeat, be unsorted, or fall outside the
@@ -35,8 +36,13 @@ def csr_get_row_nnz(indptr: Tensor, rows: Tensor) -> Tensor:
 
     Notes
     -----
-    The kernel stages results in UB and flushes them with block copies; the call
-    is asynchronous on the current NPU stream. A ``rows`` tensor with ids outside
-    the matrix yields zeros instead of an error, which also covers negative ids.
+    arch22 stages results in UB and flushes them with block copies, while arch35
+    writes them from SIMT threads; the call is asynchronous on the current NPU
+    stream. ``indptr`` must be a valid CSR pointer (first entry 0, never
+    decreasing): the operator only subtracts two boundaries and does not
+    validate the values, so a malformed pointer yields meaningless counts
+    (negative on int64, wrapped on int32) without an error. A ``rows`` tensor
+    with ids outside the matrix yields zeros instead of an error, which also
+    covers negative ids.
     """
     return _pybind.csr_get_row_nnz(indptr, rows)
