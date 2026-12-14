@@ -409,7 +409,9 @@ fp16/bf16 的单组长度不受 65504 上限限制；反向按分组 softmax 的
 > `2 × 分组数 × 尾部元素数 × 4` 字节（最大值与和），因此显存占用随分组数线性
 > 增长。同一分组内元素的累加顺序由原子操作决定，由此带来的浮点舍入差异远小于
 > 源 dtype 的容差；内核不使用 `argsort`/`bincount`，`index` 无序时也有稳定的
-> 复杂度。`exp` 与输出仍按源 dtype 舍入，独立 golden 使用 float64 参考。
+> 复杂度。启用梯度且源张量需要求导时，fp16/bf16 输入在设备上转为 fp32，
+> 前向保留 fp32 结果供反向使用，增加临时张量和保存结果的显存开销。推理沿用
+> 原输入精度，返回值和输入梯度均保持源 dtype。独立 golden 使用 float64 参考。
 >
 > 调度：每个核负责一段连续的行，按批（最多 64 行，按 UB 预算自适应）装载、计算、
 > 写回，三个流水阶段每批只同步一次；当 `batch × 分组数 × 对齐后的尾部元素数`
@@ -429,7 +431,7 @@ result = ops_gnn.scatter_softmax(src, index, dim=0, dim_size=2)
 ```
 
 > 说明：前向的逐组归约在 float32 中完成，因此 fp16/bf16 的单组长度不受 65504
-> 上限限制；`exp` 与输出仍按源 dtype 舍入。独立 golden 使用 float64 参考。
+> 上限限制。返回值按源 dtype 舍入，独立 golden 使用 float64 参考。
 > 测试位于 `test/scatter_softmax/arch22/`、`test/scatter_softmax/arch35/`，
 > 性能脚本为对应架构目录下的 `benchmark_scatter_softmax.py`。
 
@@ -476,7 +478,9 @@ softmax 概率，在归约之后作为权重相乘，因此比 `scatter_softmax`
 > 归约由 MTE3 原子单元完成，整个归约工作区不超过 16 KB 时改为核内累加、末尾
 > 一次原子回写；`index` 无序时复杂度仍然稳定。所有归约在 float32 中完成，
 > fp16/bf16 的单组长度不受 65504 上限限制；输出按源 dtype 舍入，独立 golden
-> 使用 float64 参考。调度同样按核划分连续的行块，每批最多 64 行。
+> 使用 float64 参考。与 `scatter_softmax` 一样，启用梯度且源张量需要求导时，
+> fp16/bf16 输入使用 fp32 计算并保存反向所需的对数概率，增加显存开销。
+> 调度同样按核划分连续的行块，每批最多 64 行。
 
 ```python
 import torch

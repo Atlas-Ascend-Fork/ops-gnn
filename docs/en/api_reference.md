@@ -441,8 +441,11 @@ column. Both match PyTorch `softmax` semantics.
 > linearly with the number of groups. The accumulation order inside a group is
 > decided by the atomic unit; the resulting rounding difference is far below the
 > source-dtype tolerance. The kernel needs no `argsort`/`bincount`, so an
-> unsorted `index` keeps a stable cost. `exp` and the output still round in the
-> source dtype, and the standalone golden uses a float64 reference.
+> unsorted `index` keeps a stable cost. When gradients are enabled and the
+> source requires a gradient, fp16/bf16 inputs use fp32 on device. Saving the
+> fp32 output for backward and casting the inputs costs extra device memory.
+> Inference keeps the input precision. The returned output and source gradient
+> retain the source dtype. The standalone golden uses a float64 reference.
 >
 > Scheduling: a core owns a contiguous chunk of rows and buffers a batch of them
 > (up to 8, sized from the UB budget) so that the load, compute and store stages
@@ -464,8 +467,8 @@ result = ops_gnn.scatter_softmax(src, index, dim=0, dim_size=2)
 ```
 
 > Precision: the per-group reductions are evaluated in float32, so an fp16/bf16
-> group is not limited by the 65504 sum ceiling; `exp` and the output still
-> round in the source dtype. The standalone golden uses a float64 reference.
+> group is not limited by the 65504 sum ceiling. The returned output rounds
+> in the source dtype. The standalone golden uses a float64 reference.
 > Tests live in `test/scatter_softmax/arch22/` and `test/scatter_softmax/arch35/`;
 > the performance script is `benchmark_scatter_softmax.py` in each architecture directory.
 
@@ -517,7 +520,9 @@ float32 range is reported as `-inf`.
 > per-group accumulation, or a UB-resident accumulator when the workspace fits
 > in 16 KB; batches of up to 64 rows per core). `index` may be unsorted. The
 > output rounds in the source dtype and the standalone golden uses a float64
-> reference.
+> reference. As in `scatter_softmax`, when gradients are enabled and the
+> source requires a gradient, fp16/bf16 inputs use fp32 on device. Saving
+> fp32 log probabilities for backward costs extra device memory.
 
 ```python
 import torch

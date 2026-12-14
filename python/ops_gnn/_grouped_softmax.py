@@ -153,4 +153,8 @@ def run(op: str, function, src: torch.Tensor, index: torch.Tensor,
 
     num_groups = resolve_dim_size(index, dim_size)
     check_index_range(index, num_groups)
+    # Backward reuses the normalized output. Rounding it before the grouped
+    # reduction can leave a nonzero gradient even for a uniform group.
+    if torch.is_grad_enabled() and src.requires_grad and src.dtype in (torch.float16, torch.bfloat16):
+        return function.apply(src.float(), index, dim, num_groups).to(src.dtype)
     return function.apply(src, index, dim, num_groups)

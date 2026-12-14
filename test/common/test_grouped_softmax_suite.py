@@ -299,6 +299,35 @@ class GroupedSoftmaxSuite(GroupedFamilySuite):
     def gradient_reference(self, src, index, dim, dim_size):
         return reference_gradient(src, index, dim, dim_size, log=self.log)
 
+    @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+    @pytest.mark.parametrize("rows", [3, 65])
+    def test_uniform_group_gradient(self, npu_api, dtype, rows):
+        """Uniform logits and a uniform upstream gradient cancel in both Jacobians."""
+        src = torch.zeros((rows, 3), device="npu", dtype=dtype, requires_grad=True)
+        index = torch.zeros(rows, device="npu", dtype=torch.int32)
+        out = self.call(npu_api, src, index, dim_size=1)
+        check(out.dtype == dtype, f"unexpected output dtype: {out.dtype}")
+        out.backward(torch.full_like(out, 1024.0))
+        torch.testing.assert_close(src.grad.cpu(), torch.zeros_like(src, device="cpu"),
+                                   rtol=0, atol=1e-3)
+
+    @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+    def test_mixed_group_gradient(self, npu_api, dtype):
+        """Verify the two Jacobians for nonuniform logits and interleaved groups."""
+        src = torch.tensor([[1., 2., -1., 0., 3.], [-2., 0., 1., 3., 1.]], dtype=dtype)
+        index = torch.tensor([0, 1, 0, 1, 0], dtype=torch.int64)
+        upstream = torch.tensor([[1., -3., 4., 2., 5.], [2., 1., -3., 5., 1.]], dtype=dtype)
+        x = src.npu().requires_grad_()
+        out = self.call(npu_api, x, index.npu(), dim=-1, dim_size=3)
+        out.backward(upstream.npu())
+
+        ref = src.double().requires_grad_()
+        expected = self.reference(ref, index, dim=1, dim_size=3)
+        expected.backward(upstream.double())
+        torch.testing.assert_close(x.grad.cpu(), ref.grad.to(dtype), rtol=0.01, atol=1e-4)
+
     def check_large_group(self, out, rows):
         """The group sum stays 1, and the log domain approaches ``-log(rows)``."""
         values = torch.exp(out.float()) if self.log else out.float()
