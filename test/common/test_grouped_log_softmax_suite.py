@@ -192,6 +192,26 @@ class LogSumExpSuite(GroupedFamilySuite):
         check(bool(torch.isnan(out).all()), f"got {out.flatten().tolist()}")
 
     @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", (torch.float16, torch.bfloat16))
+    def test_large_bias_backward(self, npu_api, dtype):
+        src = torch.tensor([[1000.0, -1000.0]] * 4, dtype=dtype)
+        index = torch.tensor([0, 1, 0, 1], dtype=torch.int64)
+        grad = torch.tensor([[1.0, -2.0], [3.0, 0.5]], dtype=dtype)
+        ref_src, ref_out = self.gradient_reference(src, index, 0, 2)
+        ref_out.backward(grad.to(ref_out.dtype))
+
+        npu_src = src.npu().requires_grad_()
+        npu_index = index.npu()
+        result = self.call(npu_api, npu_src, npu_index, dim_size=2)
+        result.backward(grad.npu())
+
+        with torch.no_grad():
+            inference = self.call(npu_api, npu_src, npu_index, dim_size=2)
+        torch.testing.assert_close(result.detach().cpu(), inference.cpu(),
+                                   rtol=0, atol=0)
+        assert_close(npu_src.grad, ref_src.grad, dtype)
+
+    @pytest.mark.npu
     def test_gradient_of_positive_infinity_group(self, npu_api):
         """The ``+inf`` member gets a NaN gradient, its siblings get zero."""
         src = torch.tensor([[float("inf")], [1.0], [2.0]],

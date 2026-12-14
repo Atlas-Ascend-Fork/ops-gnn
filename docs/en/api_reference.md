@@ -586,8 +586,10 @@ gradient, and its finite siblings get zero.
 > per-group accumulation, or a UB-resident accumulator when the workspace fits
 > in 16 KB; batches of up to 64 rows per core). `index` may be unsorted. The
 > output rounds in the source dtype and the standalone golden uses a float64
-> reference. The backward needs no reduction workspace; when the group count is
-> small it widens the reduced output and the upstream gradient into a
+> reference. For low-precision inputs requiring gradients, backward uses the
+> float32 reduction before rounding. The public output and input gradient keep
+> the source dtype. Backward needs no reduction workspace. When the group count
+> is small, it widens the reduced output and the upstream gradient into a
 > UB-resident fp32 copy, so a million source rows do not read the same few lines
 > of memory one row at a time (the per-row path is used when the copy does not
 > fit).

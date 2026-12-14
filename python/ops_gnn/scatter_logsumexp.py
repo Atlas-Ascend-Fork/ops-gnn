@@ -124,4 +124,9 @@ def scatter_logsumexp(
 
     num_groups = resolve_dim_size(index, dim_size)
     check_index_range(index, num_groups)
+    if torch.is_grad_enabled() and src.requires_grad and src.dtype != torch.float32:
+        # The reduced value used by backward must keep the log-sum term even
+        # when casting the public result would round it away.
+        reduced = _ScatterLogSumExp.apply(src.float(), index, dim, num_groups)
+        return reduced.to(src.dtype)
     return _ScatterLogSumExp.apply(src, index, dim, num_groups)
