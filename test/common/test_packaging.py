@@ -34,7 +34,7 @@ BUILD_ENVIRONMENT = (
 @unittest.skipUnless(importlib.util.find_spec("setuptools"), "packaging tests require setuptools")
 class TestPackaging(unittest.TestCase):
     @staticmethod
-    def write_prebuilt_tree(directory, target, architecture):
+    def write_prebuilt_tree(directory, target, architecture, experimental="ON"):
         source = directory / "native_source"
         kernel_directory = source / "output" / "kernel"
         kernel_directory.mkdir(parents=True)
@@ -43,7 +43,7 @@ class TestPackaging(unittest.TestCase):
         cache = (
             f"NPU_ARCH:STRING={architecture}\n"
             f"CANN_TARGET:STRING={target}\n"
-            "OPSGNN_BUILD_EXPERIMENTAL:BOOL=ON\n"
+            f"OPSGNN_BUILD_EXPERIMENTAL:BOOL={experimental}\n"
             f"CMAKE_HOME_DIRECTORY:INTERNAL={source}\n"
         )
         (build / "CMakeCache.txt").write_text(cache, encoding="utf-8")
@@ -267,6 +267,35 @@ class TestPackaging(unittest.TestCase):
                 self.assertEqual((destination / "_pybind.so").read_bytes(), b"selected pybind")
                 self.assertEqual((destination / filename).read_bytes(), b"selected kernel")
                 self.assertEqual({path.name for path in destination.iterdir()}, {"_pybind.so", filename})
+
+    def test_prebuilt_reuse_checks_experimental_setting_by_value(self):
+        cases = (
+            ("ON", "True"), ("YES", "1"), ("off", "NO"), ("0", "False"),
+            ("ON", "y"), ("OFF", "N"), ("ON", "-2"), ("ON", "0.25"), ("2", "Y"),
+            ("ON", "0.0"), ("ON", "0x10"), ("OFF", "IGNORE"), ("OFF", "LIB-NOTFOUND"), ("OFF", ""),
+        )
+        for requested, cached in cases:
+            with self.subTest(requested=requested, cached=cached):
+                module, _, directory = self.load_setup({"CANN_TARGET": "a2", "OPSGNN_BUILD_EXPERIMENTAL": requested})
+                build = self.write_prebuilt_tree(directory, "a2", "dav-2201", experimental=cached)
+                module.reuse_cmake_libraries(str(build))
+                self.assertEqual((directory / "python/ops_gnn/A2-A3/_pybind.so").read_bytes(), b"selected pybind")
+
+    def test_prebuilt_reuse_rejects_incompatible_experimental_setting(self):
+        for requested, cached in (("ON", "N"), ("OFF", "Y"), ("OFF", "2"), ("ON", "invalid")):
+            with self.subTest(requested=requested, cached=cached):
+                module, _, directory = self.load_setup({"CANN_TARGET": "a2", "OPSGNN_BUILD_EXPERIMENTAL": requested})
+                build = self.write_prebuilt_tree(directory, "a2", "dav-2201", experimental=cached)
+                with self.assertRaisesRegex(ValueError, "OPSGNN_BUILD_EXPERIMENTAL"):
+                    module.reuse_cmake_libraries(str(build))
+
+    def test_prebuilt_reuse_rejects_missing_experimental_cache_key(self):
+        module, _, directory = self.load_setup({"CANN_TARGET": "a2", "OPSGNN_BUILD_EXPERIMENTAL": "OFF"})
+        build = self.write_prebuilt_tree(directory, "a2", "dav-2201")
+        cache = build / "CMakeCache.txt"
+        cache.write_text(cache.read_text().replace("OPSGNN_BUILD_EXPERIMENTAL:BOOL=ON\n", ""))
+        with self.assertRaisesRegex(ValueError, "OPSGNN_BUILD_EXPERIMENTAL"):
+            module.reuse_cmake_libraries(str(build))
 
     def test_prebuilt_reuse_rejects_wrong_device_or_architecture(self):
         for cached_target, cached_architecture in (("a3", "dav-2201"), ("a2", "dav-3510")):

@@ -69,7 +69,7 @@ if(NOT OPSGNN_SINGLE_TARGET
         add_custom_target(wheel ALL
             COMMAND ${CMAKE_COMMAND} -E env
                 "NPU_ARCH=${_REQUESTED_NPU_ARCH}" "TARGET_NPU_ARCH=" "CANN_TARGET="
-                "OPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}"
+                "OPSGNN_BUILD_EXPERIMENTAL=$<BOOL:${OPSGNN_BUILD_EXPERIMENTAL}>"
                 "OPSGNN_PREBUILT_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "OPSGNN_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
                 "${Python3_EXECUTABLE}" -m pip wheel . --no-deps --no-build-isolation
@@ -676,7 +676,7 @@ if(WITH_PYTHON AND OPSGNN_BUILD_WHEEL)
     add_custom_target(wheel ALL
         COMMAND ${CMAKE_COMMAND} -E env
             "NPU_ARCH=${NPU_ARCH}" "CANN_TARGET=${CANN_TARGET}"
-            "OPSGNN_BUILD_EXPERIMENTAL=${OPSGNN_BUILD_EXPERIMENTAL}"
+            "OPSGNN_BUILD_EXPERIMENTAL=$<BOOL:${OPSGNN_BUILD_EXPERIMENTAL}>"
             "OPSGNN_PREBUILT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             "${OPSGNN_PYTHON_EXECUTABLE}" -m pip wheel . --no-deps --no-build-isolation
             -w "${CMAKE_CURRENT_SOURCE_DIR}/output/whl"

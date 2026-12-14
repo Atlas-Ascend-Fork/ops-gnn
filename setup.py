@@ -49,13 +49,35 @@ def resolve_build_targets():
     return ('a2', '950')
 
 
-def resolve_build_experimental():
-    value = os.getenv('OPSGNN_BUILD_EXPERIMENTAL', '').strip().upper()
-    if value in ('', 'ON', '1', 'TRUE', 'YES'):
-        return True
-    if value in ('OFF', '0', 'FALSE', 'NO'):
+def parse_experimental_bool(value):
+    if value is None:
+        return None
+    if value.upper() in ('', '0', 'OFF', 'FALSE', 'NO', 'N', 'IGNORE'):
         return False
-    raise ValueError(f'Unsupported OPSGNN_BUILD_EXPERIMENTAL: {value}')
+    if value == 'NOTFOUND' or value.endswith('-NOTFOUND'):
+        return False
+    if value.upper() in ('ON', 'TRUE', 'YES', 'Y'):
+        return True
+    # if(OPSGNN_BUILD_EXPERIMENTAL) treats only the literal '0' as numeric false.
+    # Validate numeric spellings without rounding them or accepting unrelated text.
+    try:
+        if value.lstrip('+-').lower().startswith('0x'):
+            float.fromhex(value)
+        else:
+            float(value)
+    except ValueError:
+        return None
+    except OverflowError:
+        pass  # A valid hex number may exceed the host float range.
+    return True
+
+
+def resolve_build_experimental():
+    value = os.getenv('OPSGNN_BUILD_EXPERIMENTAL', '').strip()
+    enabled = parse_experimental_bool(value or 'ON')
+    if enabled is None:
+        raise ValueError(f'Unsupported OPSGNN_BUILD_EXPERIMENTAL: {value}')
+    return enabled
 
 
 def read_experimental_manifest(manifest):
@@ -81,7 +103,7 @@ def experimental_op_names():
         config, ops = read_experimental_manifest(manifest)
         if config.get('NPU_ARCH') != TARGET_ARCHS[target] or config.get('CANN_TARGET') != target:
             raise ValueError(f'Experimental manifest target mismatch: {manifest}')
-        if config.get('OPSGNN_BUILD_EXPERIMENTAL', '').upper() not in ('ON', '1', 'TRUE', 'YES'):
+        if not parse_experimental_bool(config.get('OPSGNN_BUILD_EXPERIMENTAL')):
             raise ValueError(f'Experimental manifest is not enabled: {manifest}')
         names.update(ops - {'common'})
     return names
@@ -150,11 +172,12 @@ def reuse_cmake_libraries(build_dir):
     expected = {
         'NPU_ARCH': TARGET_ARCHS[BUILD_TARGETS[0]],
         'CANN_TARGET': BUILD_TARGETS[0],
-        'OPSGNN_BUILD_EXPERIMENTAL': 'ON' if BUILD_EXPERIMENTAL else 'OFF',
     }
     for key, value in expected.items():
         if cache.get(key) != value:
             raise ValueError(f'Prebuilt CMake {key} does not match this wheel build')
+    if parse_experimental_bool(cache.get('OPSGNN_BUILD_EXPERIMENTAL')) != BUILD_EXPERIMENTAL:
+        raise ValueError('Prebuilt CMake OPSGNN_BUILD_EXPERIMENTAL does not match this wheel build')
     source_dir = cache.get('CMAKE_HOME_DIRECTORY')
     if not source_dir or not os.path.isdir(source_dir):
         raise ValueError('Prebuilt CMake source directory is missing or unavailable')
