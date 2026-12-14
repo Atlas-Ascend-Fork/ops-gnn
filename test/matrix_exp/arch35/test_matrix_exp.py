@@ -255,6 +255,16 @@ def test_backward(n, dtype):
     torch.testing.assert_close(actual.cpu().double(), expected, rtol=tol, atol=tol)
 
 
+@pytest.mark.parametrize("n", [64, 65, 80, 128])
+def test_backward_large_direction(n):
+    # At the identity the derivative is exp(1) * G, even for large directions.
+    x = torch.eye(n, device="npu").repeat(4, 1, 1).requires_grad_()
+    grad = torch.tensor([0., 1., -1e6, 1e12])[:, None, None].expand_as(x).contiguous()
+    actual, = torch.autograd.grad(ops_gnn.matrix_exp(x), x, grad.npu())
+    expected = grad * torch.exp(torch.tensor(1.))
+    torch.testing.assert_close(actual.cpu(), expected, rtol=1e-5, atol=0.)
+
+
 @pytest.mark.parametrize("n", [256, 512, 1024, 2048])
 @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
 def test_large_matrix_forward_backward_accuracy(n, dtype):

@@ -29,11 +29,23 @@ class _MatrixExp(torch.autograd.Function):
         # The upper-right block of exp([[A.T, G], [0, A.T]]) is the
         # Fréchet derivative of exp at A.T in direction G.
         adjoint = a.float().mT
-        top = torch.cat((adjoint, grad_output.float()), dim=-1)
+        n = a.size(-1)
+        direction = grad_output.float()
+        # Above order 128 the block exponential scales by its full norm.
+        # A large G can round the scaled diagonal blocks to identity.
+        # The derivative is linear in G, so normalize each direction separately.
+        scale = None
+        if 2 * n > 128:
+            scale = direction.detach().abs().amax(dim=(-2, -1), keepdim=True).clamp_min(1)
+            scale = torch.where(torch.isfinite(scale), scale, torch.ones_like(scale))
+            direction = direction / scale
+        top = torch.cat((adjoint, direction), dim=-1)
         bottom = torch.cat((torch.zeros_like(adjoint), adjoint), dim=-1)
         block = torch.cat((top, bottom), dim=-2)
-        n = a.size(-1)
-        return matrix_exp(block)[..., :n, n:].to(a.dtype)
+        result = matrix_exp(block)[..., :n, n:]
+        if scale is not None:
+            result = result * scale
+        return result.to(a.dtype)
 
 
 def matrix_exp(a: Tensor, *, out: Optional[Tensor] = None) -> Tensor:
