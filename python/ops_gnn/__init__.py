@@ -67,6 +67,8 @@ if _pybind.npu_arch == 'dav-2201':
     from .gather_mm import gather_mm, gather_mm_scatter
     from .csr_transpose import csr_transpose
     from .index_sort import index_sort
+    from .gather_coo import gather_coo
+    from .graclus_cluster import graclus_cluster
     from .ind2ptr import ind2ptr
     from .index_select import index_select, index_select_scalar
     from .ptr2ind import ptr2ind
@@ -132,6 +134,8 @@ if _pybind.npu_arch == 'dav-2201':
         'gather_mm_scatter',
         'csr_transpose',
         'index_sort',
+        'gather_coo',
+        'graclus_cluster',
         'ind2ptr',
         'index_select',
         'index_select_scalar',

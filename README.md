@@ -183,7 +183,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 
 | 算子 | 功能 | 设备支持 | API 文档 |
 |------|------|----------|----------|
-| `gather_coo` | 按有序 COO 索引扩展源行 | NPU | [gather_coo — COO 行扩展](docs/zh/api_reference.md#gather_coo--coo-行扩展) |
+| `gather_coo` | 按有序 COO 索引扩展源行 | NPU（A2/A3、950） | [gather_coo — COO 行扩展](docs/zh/api_reference.md#gather_coo--coo-行扩展) |
 | `gather_csr` | 按 CSR 指针展开 segment 特征 | NPU | [gather_csr - CSR 分段展开](docs/zh/api_reference.md#gather_csr---csr-分段展开) |
 | `index_select` / `index_select_scalar` | 扁平张量按索引取值（对齐 DGL `aten::IndexSelect`） | NPU（A2/A3，arch22） | [index_select — 扁平张量按索引取值](docs/zh/api_reference.md#index_select--扁平张量按索引取值) |
 | `segment_mm` | 分段矩阵乘：`a` 的行按 `seglen_a` 分块后与 `b[r]` 相乘 | NPU（A2/A3，arch22） | [segment_mm — 分段矩阵乘](docs/zh/api_reference.md#segment_mm--分段矩阵乘) |
@@ -206,7 +206,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `nearest` | 同batch最近y点的全局索引 | NPU（A2/A3、950） | [nearest](docs/zh/api_reference.md) |
 | `grid_cluster` | 将点坐标映射为规则网格的线性 int64 ID（torch_cluster 兼容） | NPU（950，arch35） | [grid_cluster — 规则网格聚类](docs/zh/api_reference.md) |
 | `matrix_exp` | 计算批量方阵的矩阵指数 | NPU（Ascend 950，arch35） | [matrix_exp — 矩阵指数](docs/zh/api_reference.md#matrix_exp--矩阵指数) |
-| `graclus_cluster` | 图贪心聚类 | NPU / CPU float64 回退 | [graclus_cluster — 图贪心聚类](docs/zh/api_reference.md#graclus_cluster--图贪心聚类) |
+| `graclus_cluster` | 图贪心聚类 | NPU（A2/A3、950） / CPU float64 回退 | [graclus_cluster — 图贪心聚类](docs/zh/api_reference.md#graclus_cluster--图贪心聚类) |
 | `ind2ptr` | 有序行索引转 CSR 行指针（对齐 torch_sparse） | NPU | [ind2ptr — 行索引转 CSR 行指针](docs/zh/api_reference.md#ind2ptr--行索引转-csr-行指针) |
 | `coo_get_data` | 按 (row, col) 查询首个匹配 COO 边（对齐 DGL `COOGetData`） | NPU（A2/A3，arch22） | [coo_get_data — COO 边对查询](docs/zh/api_reference.md#coo_get_data--coo-边对查询) |
 | `coo_get_data_and_indices` | 按 (row, col) 查询全部匹配 COO 边并返回 (row, col, data)（对齐 DGL `COOGetDataAndIndices`） | NPU（A2/A3，arch22） | [coo_get_data_and_indices — COO 多边查询](docs/zh/api_reference.md#coo_get_data_and_indices--coo-多边查询) |

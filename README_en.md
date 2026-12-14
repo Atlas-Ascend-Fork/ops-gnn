@@ -184,7 +184,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 
 | Operator | Description | Device Support | API Reference |
 |----------|-------------|----------------|---------------|
-| `gather_coo` | Expand source rows by sorted COO indices | NPU | [gather_coo — COO Row Expansion](docs/en/api_reference.md#gather_coo--coo-row-expansion) |
+| `gather_coo` | Expand source rows by sorted COO indices | NPU (A2/A3, 950) | [gather_coo — COO Row Expansion](docs/en/api_reference.md#gather_coo--coo-row-expansion) |
 | `gather_csr` | Expands segment features using CSR pointers | NPU | [gather_csr - CSR Segment Expansion](docs/en/api_reference.md#gather_csr---csr-segment-expansion) |
 | `index_select` / `index_select_scalar` | Gather elements of a flat tensor by index (DGL `aten::IndexSelect` parity) | NPU (A2/A3, arch22) | [index_select — Gather a Flat Tensor by Index](docs/en/api_reference.md#index_select--gather-a-flat-tensor-by-index) |
 | `segment_mm` | Segmented matmul: row blocks of `a` times the matching `b[r]` | NPU (A2/A3, arch22) | [segment_mm — Segmented Matmul](docs/en/api_reference.md#segment_mm--segmented-matmul) |
@@ -207,7 +207,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `nearest` | Global index of the nearest y point in the same batch | NPU (A2/A3, 950) | [nearest](docs/en/api_reference.md) |
 | `grid_cluster` | Map point coordinates to linear int64 regular-grid IDs (torch_cluster compatible) | NPU (950, arch35) | [grid_cluster — Regular Grid Clustering](docs/en/api_reference.md) |
 | `matrix_exp` | Compute the matrix exponential of batched square matrices | NPU (Ascend 950, arch35) | [matrix_exp — Matrix Exponential](docs/en/api_reference.md#matrix_exp--matrix-exponential) |
-| `graclus_cluster` | Greedy graph clustering | NPU / CPU fallback for float64 | [graclus_cluster — Greedy Graph Clustering](docs/en/api_reference.md#graclus_cluster--greedy-graph-clustering) |
+| `graclus_cluster` | Greedy graph clustering | NPU (A2/A3, 950) / CPU fallback for float64 | [graclus_cluster — Greedy Graph Clustering](docs/en/api_reference.md#graclus_cluster--greedy-graph-clustering) |
 | `ind2ptr` | Sorted row indices to CSR row pointer (torch_sparse-aligned) | NPU | [ind2ptr — Sorted Row Indices to CSR Row Pointer](docs/en/api_reference.md#ind2ptr--sorted-row-indices-to-csr-row-pointer) |
 | `coo_get_data` | Look up the first matching COO edge for each (row, col) query (DGL `COOGetData` parity) | NPU (A2/A3, arch22) | [coo_get_data — COO Edge-Pair Lookup](docs/en/api_reference.md#coo_get_data--coo-edge-pair-lookup) |
 | `coo_get_data_and_indices` | Return every matching COO edge as (row, col, data) for each query (DGL `COOGetDataAndIndices` parity) | NPU (A2/A3, arch22) | [coo_get_data_and_indices — COO Multi-Edge Lookup](docs/en/api_reference.md#coo_get_data_and_indices--coo-multi-edge-lookup) |

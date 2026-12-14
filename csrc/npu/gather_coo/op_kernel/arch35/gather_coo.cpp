@@ -8,38 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-#include "gather_coo_kernel.h"
-#include "gather_coo.h"
-
-namespace opsgnn {
-
-template <typename T>
-void GatherCoo(
-    T* src,
-    int64_t* index,
-    T* out,
-    const GatherCooTilingData& tiling,
-    aclrtStream stream)
-{
-    if (tiling.outputSlabRows != 0 &&
-        !(tiling.logicalFeatureCount == 128 && tiling.elementBytes <= 4)) {
-        gather_coo_slab_kernel<T><<<tiling.coreNum, nullptr, stream>>>(
-            reinterpret_cast<uint8_t*>(src), reinterpret_cast<uint8_t*>(index),
-            reinterpret_cast<uint8_t*>(out), tiling);
-        return;
-    }
-    gather_coo_kernel<T><<<tiling.coreNum, nullptr, stream>>>(
-        reinterpret_cast<uint8_t*>(src),
-        reinterpret_cast<uint8_t*>(index),
-        reinterpret_cast<uint8_t*>(out),
-        tiling);
-}
-
-template void GatherCoo<uint8_t>(
-    uint8_t*, int64_t*, uint8_t*, const GatherCooTilingData&, aclrtStream);
-template void GatherCoo<uint16_t>(
-    uint16_t*, int64_t*, uint16_t*, const GatherCooTilingData&, aclrtStream);
-template void GatherCoo<uint32_t>(
-    uint32_t*, int64_t*, uint32_t*, const GatherCooTilingData&, aclrtStream);
-
-}  // namespace opsgnn
+// arch35 (A5) compilation unit for gather_coo; kernels and launcher live in
+// op_kernel/common/gather_coo_kernel.h.
+#include "gather_coo/op_kernel/common/gather_coo_kernel.h"

@@ -12,7 +12,8 @@
 
 #include <cstdint>
 
-#include "gather_coo_tiling.h"
+#include "gather_coo/op_kernel/common/gather_coo.h"
+#include "gather_coo/op_kernel/common/gather_coo_tiling.h"
 #include "kernel_operator.h"
 #include "tiling/platform/platform_ascendc.h"
 
@@ -216,7 +217,13 @@ private:
         while (filled < runRows) {
             const uint32_t copies = runRows - filled < filled ? runRows - filled : filled;
             // UB row replication must use the vector pipe in this AIV-only kernel.
+            // dav-2201 (A2/A3) has no count-mode Copy, so the MTE-based DataCopy
+            // carries the same replication there (gather_csr does the same).
+#if __NPU_ARCH__ == 2201
+            DataCopy(words[firstWord + filled * wordsPerRow], words[firstWord], copies * wordsPerRow);
+#else
             Copy(words[firstWord + filled * wordsPerRow], words[firstWord], copies * wordsPerRow);
+#endif
             PipeBarrier<PIPE_V>();
             filled += copies;
         }
@@ -404,3 +411,38 @@ __attribute__((aiv)) __global__ __aicore__ void gather_coo_slab_kernel(
     op.Init(src, index, out, &tiling, &pipe);
     op.Process();
 }
+
+namespace opsgnn {
+
+// Shared host launcher for arch22 (A2/A3) and arch35 (A5): dispatches the slab
+// kernel for strided output rows and the direct kernel otherwise.
+template <typename T>
+void GatherCoo(
+    T* src,
+    int64_t* index,
+    T* out,
+    const GatherCooTilingData& tiling,
+    aclrtStream stream)
+{
+    if (tiling.outputSlabRows != 0 &&
+        !(tiling.logicalFeatureCount == 128 && tiling.elementBytes <= 4)) {
+        gather_coo_slab_kernel<T><<<tiling.coreNum, nullptr, stream>>>(
+            reinterpret_cast<uint8_t*>(src), reinterpret_cast<uint8_t*>(index),
+            reinterpret_cast<uint8_t*>(out), tiling);
+        return;
+    }
+    gather_coo_kernel<T><<<tiling.coreNum, nullptr, stream>>>(
+        reinterpret_cast<uint8_t*>(src),
+        reinterpret_cast<uint8_t*>(index),
+        reinterpret_cast<uint8_t*>(out),
+        tiling);
+}
+
+template void GatherCoo<uint8_t>(
+    uint8_t*, int64_t*, uint8_t*, const GatherCooTilingData&, aclrtStream);
+template void GatherCoo<uint16_t>(
+    uint16_t*, int64_t*, uint16_t*, const GatherCooTilingData&, aclrtStream);
+template void GatherCoo<uint32_t>(
+    uint32_t*, int64_t*, uint32_t*, const GatherCooTilingData&, aclrtStream);
+
+}  // namespace opsgnn

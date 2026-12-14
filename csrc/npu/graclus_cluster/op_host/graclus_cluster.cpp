@@ -8,9 +8,10 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "graclus_cluster.h"
-#include "graclus_cluster/op_kernel/arch35/graclus_cluster.h"
+#include "graclus_cluster/op_kernel/common/graclus_cluster.h"
 #include <acl/acl_base.h>
 #include <limits>
+#include "torch_npu/csrc/core/npu/NPUGuard.h"
 #include "torch_npu/csrc/core/npu/NPUStream.h"
 
 namespace opsgnn {
@@ -23,11 +24,9 @@ void CheckTensor(const torch::Tensor& tensor, const char* name, at::ScalarType d
     TORCH_CHECK(tensor.scalar_type() == dtype, name, " has invalid dtype");
     TORCH_CHECK(tensor.is_contiguous(), name, " must be contiguous");
 }
-}
 
-torch::Tensor graclus_cluster_npu(torch::Tensor rowptr, torch::Tensor col, torch::Tensor weight,
-                                  torch::Tensor node_perm, int64_t num_nodes, bool has_weight,
-                                  int64_t weight_mode)
+void ValidateGraclusInputs(const torch::Tensor& rowptr, const torch::Tensor& col, const torch::Tensor& weight,
+                           const torch::Tensor& node_perm, int64_t num_nodes, bool has_weight, int64_t weight_mode)
 {
     TORCH_CHECK(num_nodes >= 0, "num_nodes must be non-negative");
     // Kernel launch passes num_nodes as uint32_t. Reject overflow before casting.
@@ -36,16 +35,26 @@ torch::Tensor graclus_cluster_npu(torch::Tensor rowptr, torch::Tensor col, torch
     CheckTensor(rowptr, "rowptr", at::ScalarType::Long);
     CheckTensor(col, "col", at::ScalarType::Long);
     CheckTensor(node_perm, "node_perm", at::ScalarType::Long);
-    if (has_weight) {
-        CheckTensor(weight, "weight", at::ScalarType::Float);
-    }
     TORCH_CHECK(rowptr.numel() == num_nodes + 1, "rowptr length must be num_nodes + 1");
     TORCH_CHECK(node_perm.numel() == num_nodes, "node_perm length must be num_nodes");
+    TORCH_CHECK(col.device() == rowptr.device(), "col must be on the same NPU as rowptr");
+    TORCH_CHECK(node_perm.device() == rowptr.device(), "node_perm must be on the same NPU as rowptr");
     if (has_weight) {
+        CheckTensor(weight, "weight", at::ScalarType::Float);
         TORCH_CHECK(weight.numel() == col.numel(), "weight length must match col length");
+        TORCH_CHECK(weight.device() == rowptr.device(), "weight must be on the same NPU as rowptr");
     }
     TORCH_CHECK(weight_mode >= 0 && weight_mode <= 3, "weight_mode must be 0, 1, 2, or 3");
+}
+}  // namespace
 
+torch::Tensor graclus_cluster_npu(torch::Tensor rowptr, torch::Tensor col, torch::Tensor weight,
+                                  torch::Tensor node_perm, int64_t num_nodes, bool has_weight,
+                                  int64_t weight_mode)
+{
+    ValidateGraclusInputs(rowptr, col, weight, node_perm, num_nodes, has_weight, weight_mode);
+
+    const c10_npu::OptionalNPUGuard deviceGuard(rowptr.device());
     torch::Tensor cluster = torch::empty({num_nodes}, rowptr.options());
     aclrtStream stream = c10_npu::getCurrentNPUStream(rowptr.device().index()).stream();
     GraclusCluster(

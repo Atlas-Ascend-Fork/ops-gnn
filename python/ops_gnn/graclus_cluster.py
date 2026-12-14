@@ -164,10 +164,10 @@ def _sort_perm_by_row(row: Tensor) -> Tensor:
 
 
 def _preprocess(row: Tensor, col: Tensor, weight: OptTensor, num_nodes: int) -> Tuple[Tensor, Tensor, OptTensor]:
-    mask = row != col
-    row = row[mask]
-    col = col[mask]
-    weight = weight[mask] if weight is not None else None
+    keep_idx = torch.nonzero(row != col, as_tuple=False).squeeze(-1)
+    row = row.index_select(0, keep_idx)
+    col = col.index_select(0, keep_idx)
+    weight = weight.index_select(0, keep_idx) if weight is not None else None
     if row.numel() == 0:
         rowptr = torch.zeros(num_nodes + 1, dtype=torch.long, device=row.device)
         return rowptr, col, weight
@@ -182,7 +182,7 @@ def _shuffle_unweighted_edges(row: Tensor, col: Tensor, weight: OptTensor) -> Tu
     if weight is not None:
         return row, col, weight
     edge_perm = torch.randperm(row.numel(), device=torch.device("cpu")).to(row.device)
-    return row[edge_perm], col[edge_perm], weight
+    return row.index_select(0, edge_perm), col.index_select(0, edge_perm), weight
 
 
 def _sort_edges_by_row(row: Tensor, col: Tensor, weight: OptTensor) -> Tuple[Tensor, Tensor, OptTensor]:
@@ -190,8 +190,8 @@ def _sort_edges_by_row(row: Tensor, col: Tensor, weight: OptTensor) -> Tuple[Ten
     if is_sorted:
         return row, col, weight
     perm = _sort_perm_by_row(row)
-    weight = weight[perm] if weight is not None else None
-    return row[perm], col[perm], weight
+    weight = weight.index_select(0, perm) if weight is not None else None
+    return row.index_select(0, perm), col.index_select(0, perm), weight
 
 
 def _is_uniform_weight_candidate(weight: OptTensor) -> bool:
@@ -213,7 +213,8 @@ def _is_canonical_complete_graph(rowptr: Tensor, col: Tensor, num_nodes: int) ->
         return False
     expected = torch.arange(num_nodes, dtype=torch.long, device=col.device).repeat(num_nodes)
     nodes = torch.arange(num_nodes, dtype=torch.long, device=col.device).repeat_interleave(num_nodes)
-    expected = expected[expected != nodes]
+    keep_idx = torch.nonzero(expected != nodes, as_tuple=False).squeeze(-1)
+    expected = expected.index_select(0, keep_idx)
     return bool(torch.equal(col, expected))
 
 

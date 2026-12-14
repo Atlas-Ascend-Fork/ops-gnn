@@ -29,7 +29,7 @@ import sys
 import pytest
 import torch
 
-_GOLDEN = runpy.run_path(Path(__file__).with_name("golden.py"))
+_GOLDEN = runpy.run_path(Path(__file__).parents[1] / "common/golden.py")
 NPU_READY = _GOLDEN["NPU_READY"]
 ops_gnn = _GOLDEN["ops_gnn"]
 

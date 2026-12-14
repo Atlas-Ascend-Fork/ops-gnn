@@ -17,7 +17,7 @@ import pytest
 import torch
 import ops_gnn
 
-_SPEC = spec_from_file_location("graclus_cluster_golden", Path(__file__).with_name("golden.py"))
+_SPEC = spec_from_file_location("graclus_cluster_golden", Path(__file__).parents[1] / "common/golden.py")
 _GOLDEN = module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = _GOLDEN
 _SPEC.loader.exec_module(_GOLDEN)

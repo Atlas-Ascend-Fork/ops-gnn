@@ -388,6 +388,7 @@ function(collect_npu_arch_sources ARCH_NAME OUT_KERNEL_FILES OUT_KERNEL_HEADERS 
     file(GLOB_RECURSE ARCH_KERNEL_HEADERS
         CONFIGURE_DEPENDS
         csrc/npu/*/op_kernel/${ARCH_NAME}/*.h
+        csrc/npu/*/op_kernel/common/*.h
     )
     file(GLOB ARCH_KERNEL_DIRS
         CONFIGURE_DEPENDS

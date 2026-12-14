@@ -769,6 +769,12 @@ edge_g = ops_gnn.radius_graph(x, 0.8)     # 构建半径邻居图（默认不含
 
 ### graclus_cluster — 图贪心聚类
 
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
 **函数签名：**
 
 ```python
@@ -805,6 +811,12 @@ Python 层复现 `torch_cluster.graclus_cluster` 预处理：推断 `num_nodes`�
 - 自环会在 Python 层去除。
 
 ### gather_coo — COO 行扩展
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
 
 **函数签名：**
 
@@ -3614,7 +3626,9 @@ pytest test/unified_spmm/arch35/test_unified_spmm.py -v
 pytest test/gather_csr/arch35/test_gather_csr.py -v
 pytest test/segment_max_csr/arch35/test_segment_max_csr.py -v
 pytest test/graclus_cluster/arch35/test_graclus_cluster.py -v
+pytest test/graclus_cluster/arch22/test_graclus_cluster.py -v
 python -m pytest test/gather_coo/arch35/test_gather_coo.py -v
+python -m pytest test/gather_coo/arch22/test_gather_coo.py -v
 pytest test/random_walk/arch35/test_random_walk.py -v
 pytest test/radius/arch35/test_radius.py -v
 pytest test/sparse/arch35/test_sparse.py -v

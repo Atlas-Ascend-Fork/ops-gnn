@@ -18,11 +18,12 @@
 #include <c10/core/DeviceType.h>
 #include <c10/macros/Macros.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
+#include <torch_npu/csrc/core/npu/NPUGuard.h>
 #include <torch_npu/csrc/core/npu/NPUStream.h>
 #include <tiling/platform/platform_ascendc.h>
 
-#include "gather_coo/op_kernel/arch35/gather_coo.h"
-#include "gather_coo/op_kernel/arch35/gather_coo_tiling.h"
+#include "gather_coo/op_kernel/common/gather_coo.h"
+#include "gather_coo/op_kernel/common/gather_coo_tiling.h"
 
 namespace opsgnn {
 
@@ -276,7 +277,7 @@ void LaunchByDtype(
     const torch::Tensor& output,
     const GatherCooTilingData& tiling)
 {
-    c10_npu::NPUStream currentStream = c10_npu::getCurrentNPUStream();
+    c10_npu::NPUStream currentStream = c10_npu::getCurrentNPUStream(src.device().index());
     switch (src.scalar_type()) {
         case at::kChar:
         case at::kByte:
@@ -338,6 +339,7 @@ torch::Tensor gather_coo(
     c10::optional<torch::Tensor> optional_out)
 {
     ValidateInputs(src, index);
+    const c10_npu::OptionalNPUGuard deviceGuard(src.device());
     const GatherCooShapeInfo info = BuildShapeInfo(src, index);
     ValidateIndexValues(
         index, info.sourceRows, info.logicalFeatures, info.totalRows);

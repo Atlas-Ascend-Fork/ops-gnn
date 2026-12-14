@@ -52,6 +52,8 @@
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
 #include "gather_mm/op_host/gather_mm.h"
 #include "ind2ptr/op_host/ind2ptr.h"
+#include "gather_coo/op_host/gather_coo.h"
+#include "graclus_cluster/op_host/graclus_cluster.h"
 #include "index_select/op_host/index_select.h"
 #include "sddmm_coo/op_host/sddmm_coo.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
@@ -374,6 +376,33 @@ void BindDisjointUnionCoo(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// arch22 and arch35 share one device kernel, so the COO gather is bound once
+// here instead of in both architecture entry points.
+void BindGatherCoo(py::module_& m)
+{
+    m.def(
+        "gather_coo",
+        [](torch::Tensor src, torch::Tensor index, py::object outObject) {
+            c10::optional<torch::Tensor> optionalOut = c10::nullopt;
+            if (!outObject.is_none()) {
+                optionalOut = outObject.cast<torch::Tensor>();
+            }
+            return opsgnn::gather_coo(src, index, optionalOut);
+        },
+        py::arg("src"),
+        py::arg("index"),
+        py::arg("out") = py::none(),
+        "Gather rows using a COO index on the current NPU stream");
+}
+
+// Same for the Graclus clustering core.
+void BindGraclusCluster(py::module_& m)
+{
+    m.def("graclus_cluster_npu", &opsgnn::graclus_cluster_npu, py::arg("rowptr"), py::arg("col"),
+          py::arg("weight"), py::arg("node_perm"), py::arg("num_nodes"), py::arg("has_weight"),
+          py::arg("weight_mode"), "Graclus greedy clustering core(NPU)");
+}
+
 #ifdef OPSGNN_DAV_2201
 // The A2 scatter front end exposes the derived group metadata, the in-place
 // legality check and both forward entry points; kept together so BindArch22
@@ -592,6 +621,8 @@ void BindArch22(py::module_& m)
     BindCsrGetDataAndIndices(m);
     BindCsrGetRowData(m);
     BindCsrOps(m);
+    BindGatherCoo(m);
+    BindGraclusCluster(m);
     m.def("update_grad_minmax", &opsgnn::update_grad_minmax, py::arg("feat"), py::arg("idx"),
           py::arg("idx_etype"), py::arg("type"), py::arg("out"),
           "Conditional atomic scatter-add for hetero max/min gradient update (NPU)",
@@ -696,19 +727,7 @@ void BindArch35Gather(py::module_& m)
           "Convert sorted row indices to CSR row pointer (NPU), same as torch_sparse.ind2ptr");
     m.def("ptr2ind", &opsgnn::ptr2ind, py::arg("ptr"), py::arg("E"),
           "Convert CSR row pointer to row indices (NPU), same as torch_sparse.ptr2ind");
-    m.def(
-        "gather_coo",
-        [](torch::Tensor src, torch::Tensor index, py::object outObject) {
-            c10::optional<torch::Tensor> optionalOut = c10::nullopt;
-            if (!outObject.is_none()) {
-                optionalOut = outObject.cast<torch::Tensor>();
-            }
-            return opsgnn::gather_coo(src, index, optionalOut);
-        },
-        py::arg("src"),
-        py::arg("index"),
-        py::arg("out") = py::none(),
-        "Gather rows using a COO index on the current NPU stream");
+    BindGatherCoo(m);
     m.def("scatter_forward", &opsgnn::scatter_forward, py::arg("src"), py::arg("index"),
           py::arg("dim"), py::arg("out"), py::arg("reduce"), py::arg("has_out"),
           py::arg("hot_target") = -1, "torch_scatter-compatible forward reduction(NPU)");
@@ -729,9 +748,7 @@ void BindArch35NeighborSearch(py::module_& m)
           py::arg("stream_handle") = 0,
           "Radius neighbor search on NPU");
     RegisterKnn(m);
-    m.def("graclus_cluster_npu", &opsgnn::graclus_cluster_npu, py::arg("rowptr"), py::arg("col"),
-          py::arg("weight"), py::arg("node_perm"), py::arg("num_nodes"), py::arg("has_weight"),
-          py::arg("weight_mode"), "Graclus greedy clustering core(NPU)");
+    BindGraclusCluster(m);
 }
 
 

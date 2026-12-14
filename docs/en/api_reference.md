@@ -848,6 +848,12 @@ edge_g = ops_gnn.radius_graph(x, 0.8)     # build a radius graph (loop=False by 
 
 ### graclus_cluster — Greedy Graph Clustering
 
+**Supported products:**
+
+- <term>Ascend 950PR&950DT series products</term>: Supported
+- <term>Atlas A3 series products</term>: Supported
+- <term>Atlas A2 series products</term>: Supported
+
 **Function Signature:**
 
 ```python
@@ -884,6 +890,12 @@ Implements the greedy graph clustering semantics of `torch_cluster.graclus_clust
 - Self-loops are removed before clustering
 
 ### gather_coo — COO Row Expansion
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT series products</term>: Supported
+- <term>Atlas A3 series products</term>: Supported
+- <term>Atlas A2 series products</term>: Supported
 
 **Function signature:**
 
@@ -3989,7 +4001,9 @@ pytest test/unified_spmm/arch35/test_unified_spmm.py -v
 pytest test/gather_csr/arch35/test_gather_csr.py -v
 pytest test/segment_max_csr/arch35/test_segment_max_csr.py -v
 pytest test/graclus_cluster/arch35/test_graclus_cluster.py -v
+pytest test/graclus_cluster/arch22/test_graclus_cluster.py -v
 python -m pytest test/gather_coo/arch35/test_gather_coo.py -v
+python -m pytest test/gather_coo/arch22/test_gather_coo.py -v
 pytest test/random_walk/arch35/test_random_walk.py -v
 pytest test/radius/arch35/test_radius.py -v
 pytest test/sparse/arch35/test_sparse.py -v
