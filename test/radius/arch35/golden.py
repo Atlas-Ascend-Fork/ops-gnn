@@ -14,6 +14,8 @@ import torch
 def radius_cpu(x, y, r, max_num_neighbors=32, ignore_same_index=False):
     xc = x.cpu().float()
     yc = y.cpu().float()
+    xc = xc.reshape(-1, 1) if xc.dim() == 1 else xc
+    yc = yc.reshape(-1, 1) if yc.dim() == 1 else yc
     rows = []
     cols = []
     for i in range(yc.size(0)):

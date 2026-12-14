@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Huawei Technologies Co., Ltd.
 # This program is free software, you can redistribute it and/or modify it under the terms and conditions of
-# CANN Open Software Software License Agreement Version 2.0 (the "License").
+# CANN Open Software License Agreement Version 2.0 (the "License").
 # Please refer to the License for details. You may not use this file except in compliance with the License.
 # THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
@@ -47,7 +47,7 @@ SUPPORTED_DTYPES = [torch.float16, torch.float32]
 
 TEST_SHAPES = [(128, 3), (1024, 64), (256, 3), (2048, 32), (512, 128)]
 
-GENERAL_SHAPES = [(1, 3), (8, 3), (4, 64), (10000, 3)]
+GENERAL_SHAPES = [(4,), (1, 3), (8, 3), (4, 64), (10000, 3)]
 
 
 def _radius_op(x: torch.Tensor, y: torch.Tensor, r: float,
