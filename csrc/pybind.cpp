@@ -61,6 +61,7 @@
 #include "spadd/op_host/spadd.h"
 #include "spmm_max/op_host/spmm_max.h"
 #include "spmm_min/op_host/spmm_min.h"
+#include "spmm_coo/op_host/spmm_coo.h"
 #include "spmm_mul_sum/op_host/spmm_mul_sum.h"
 #include "spmm_sum/op_host/spmm_sum.h"
 #include "spspmm/op_host/spspmm.h"
@@ -462,6 +463,14 @@ void BindArch22SpmmFamily(py::module_& m)
           py::arg("x"), py::arg("op") = "copy_lhs", py::arg("reduce") = "sum",
           py::arg("out") = py::none(), py::arg("empty_value") = py::none(),
           "Unified two-dimensional CSR SpMM on Ascend NPU", py::call_guard<ExternalCsrProofBoundary>());
+    m.def("spmm_coo", &opsgnn::SpmmCoo, py::arg("row"), py::arg("col"),
+          py::arg("x") = py::none(), py::arg("rhs") = py::none(),
+          py::arg("num_rows") = py::none(), py::arg("num_cols") = py::none(),
+          py::arg("data") = py::none(), py::arg("op") = "copy_lhs",
+          py::arg("reduce") = "sum", py::arg("out") = py::none(),
+          py::arg("return_arg") = false,
+          "Generalized COO SpMM on Ascend NPU",
+          py::call_guard<py::gil_scoped_release, ExternalSpmmProofBoundary>());
 }
 
 void BindCsrRowWiseSampling(py::module_& m)

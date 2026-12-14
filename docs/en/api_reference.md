@@ -2575,6 +2575,46 @@ A2/A3, `empty_value` is honoured directly by the float32 `copy_lhs/copy_rhs`
 kernels; their float16 kernels only write 0, so a non-zero value takes the
 tensor-composition path.
 
+### spmm_coo — General COO Aggregation
+
+```python
+ops_gnn.spmm_coo(
+    row, col, x=None, rhs=None, num_rows=None, num_cols=None,
+    data=None, op="copy_lhs", reduce="sum", out=None, return_arg=False
+) -> Tensor | (Tensor, (arg_x, arg_y))
+```
+
+Runs message generation and destination aggregation directly on a COO edge
+list: for every edge `e` it computes `op(x[row[e]], rhs[data[e]])` and reduces
+the messages on `col[e]`.
+
+- `row` / `col`: one-dimensional NPU `int32` or `int64` source/destination ids, one per edge.
+- `x`: source features, used by `copy_lhs` and binary operations.
+- `rhs`: edge features, used by `copy_rhs` and binary operations; `rhs.size(0)` must equal the edge count.
+- `num_rows`: source node count, inferred from `x.size(0)` when omitted. `num_cols`: destination node count, required when `out` is omitted.
+- `data`: optional edge-to-`rhs`-row mapping (default: the COO edge position), with the same dtype as `row`.
+- `op`: `copy_lhs`, `copy_rhs`, `add`, `sub`, `mul`, or `div`.
+- `reduce`: `sum`, `max`, or `min`.
+- `out`: optional output; it must be contiguous and must not alias an input.
+- `return_arg`: for `max`/`min`, also return `(arg_x, arg_y)`, the source id and edge id of the winning message, shaped like `out` and using the index dtype; `sum` returns `(None, None)`.
+
+Empty destination rows hold `0` for `sum`, `-inf` for `max`, and `+inf` for
+`min`. The native kernel covers float16/float32, two-dimensional features and
+three-dimensional batched features (`[node, batch, dim]`) whose operands share
+one rank and trailing shape. Float32 calls that need broadcasting or mixed
+ranks fall back to NPU tensor operations; float16 calls raise, matching the DGL
+Ascend dispatch. `max`/`min` use strict comparisons, so the first extremum
+wins.
+
+```python
+from ops_gnn import spmm_coo
+
+y = spmm_coo(row, col, x=node_features, num_cols=num_dst, reduce="sum")
+y, (arg_x, arg_y) = spmm_coo(row, col, x=node_features, rhs=edge_features,
+                             num_cols=num_dst, op="mul", reduce="max",
+                             return_arg=True)
+```
+
 ### bspmm — General Batched CSR Aggregation
 
 ```python

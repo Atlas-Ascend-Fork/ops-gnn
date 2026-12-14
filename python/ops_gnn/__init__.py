@@ -104,6 +104,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .csrmm import csrmm
     from .sddmm_coo import sddmm_coo
     from .spmm import spmm
+    from .spmm_coo import spmm_coo
     from .spmm_csr_hetero import spmm_csr_hetero, spmm_csr_hetero_list
     from .coo_has_duplicate import coo_has_duplicate
     from .spadd import spadd
@@ -144,6 +145,7 @@ if _pybind.npu_arch == 'dav-2201':
         'native_available', 'scatter', 'scatter_sum', 'scatter_add',
         'scatter_mul', 'scatter_mean', 'scatter_min', 'scatter_max',
         'spmm',
+        'spmm_coo',
         'spmm_csr_hetero',
         'spmm_csr_hetero_list',
         'spadd',

@@ -2348,6 +2348,44 @@ y = spmm(ptr, idx, node_features, rhs=edge_features,
 `empty_value` 在 float32 的 `copy_lhs/copy_rhs` 内核路径上直接生效，其 float16
 内核只支持 0，非零取值会走 Tensor 组合实现。
 
+### spmm_coo — COO 通用聚合
+
+```python
+ops_gnn.spmm_coo(
+    row, col, x=None, rhs=None, num_rows=None, num_cols=None,
+    data=None, op="copy_lhs", reduce="sum", out=None, return_arg=False
+) -> Tensor | (Tensor, (arg_x, arg_y))
+```
+
+直接以 COO 边表执行消息生成与目标节点聚合：对每条边 `e` 计算
+`op(x[row[e]], rhs[data[e]])`，再按 `col[e]` 归约。
+
+- `row` / `col`：一维 NPU `int32` 或 `int64` Tensor，分别是每条边的源、目标节点 id。
+- `x`：源节点特征，`copy_lhs` 与二元操作使用。
+- `rhs`：边特征，`copy_rhs` 与二元操作使用；`rhs.size(0)` 必须等于边数。
+- `num_rows`：源节点数，缺省由 `x.size(0)` 推断；`num_cols`：目标节点数，省略 `out` 时必填。
+- `data`：可选的边到 `rhs` 行映射，缺省为边在 COO 中的位置；dtype 与 `row` 相同。
+- `op`：`copy_lhs`、`copy_rhs`、`add`、`sub`、`mul` 或 `div`。
+- `reduce`：`sum`、`max` 或 `min`。
+- `out`：可选输出，必须连续且不与输入共享存储。
+- `return_arg`：`max`/`min` 下同时返回 `(arg_x, arg_y)`，即获胜消息的源节点 id
+  与边 id，形状与 `out` 相同、dtype 与索引相同；`sum` 返回 `(None, None)`。
+
+空目标行在 `sum` 下输出 `0`，`max` 输出 `-inf`，`min` 输出 `+inf`。原生 Kernel
+支持 float16/float32、二维特征与三维批处理特征（`[节点, batch, dim]`），要求
+参与计算的特征同秩且尾部形状一致。需要广播或秩不一致的 float32 调用走 NPU
+Tensor 回退，float16 调用直接报错，与 DGL Ascend 分发一致。`max`/`min` 采用
+严格比较，最先出现的极值获胜。
+
+```python
+from ops_gnn import spmm_coo
+
+y = spmm_coo(row, col, x=node_features, num_cols=num_dst, reduce="sum")
+y, (arg_x, arg_y) = spmm_coo(row, col, x=node_features, rhs=edge_features,
+                             num_cols=num_dst, op="mul", reduce="max",
+                             return_arg=True)
+```
+
 ### bspmm — 批量 CSR 通用聚合
 
 ```python
