@@ -778,6 +778,12 @@ When a framework runs its own autograd, the gradient is also available directly:
 edge_softmax_backward(output, grad_out, indptr)  # Tensor
 ```
 
+For float16 and bfloat16 inputs that require gradients, autograd saves
+float32 probabilities in CSR order and casts the returned values back to the
+input dtype. The explicit backward uses the supplied probabilities directly.
+Passing rounded probabilities can give different gradients, especially for
+large upstream gradients.
+
 `output` is the forward result, `grad_out` its upstream gradient (same shape,
 dtype and device), and `indptr` the same CSR pointer the forward used. It returns
 

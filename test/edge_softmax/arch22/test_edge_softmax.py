@@ -67,6 +67,23 @@ class TestEdgeSoftmax:
     """``edge_softmax`` against its float64 CSR softmax reference."""
 
     @pytest.mark.npu
+    @pytest.mark.parametrize("dtype", (torch.float16, torch.bfloat16))
+    @pytest.mark.parametrize("permuted", (False, True))
+    def test_constant_gradient_per_segment(self, npu_api, dtype, permuted):
+        # Each feature sums to one within a nonempty segment, so a
+        # segment-wise constant upstream gradient must give zero.
+        ptr = torch.tensor([0, 3, 3, 10], device="npu")
+        ids = torch.tensor([2, 5, 4, 9, 8, 7, 6, 3, 0, 1], device="npu") if permuted else None
+        src = torch.zeros((10, 2), dtype=dtype, device="npu", requires_grad=True)
+        grad = torch.full_like(src, 1024)
+        grad[3:] = -512
+        if permuted:
+            grad = torch.empty_like(grad).index_copy_(0, ids, grad)
+        out = npu_api.edge_softmax(src, ptr, edge_ids=ids)
+        actual, = torch.autograd.grad(out, src, grad)
+        torch.testing.assert_close(actual, torch.zeros_like(src), atol=1e-4, rtol=0)
+
+    @pytest.mark.npu
     @pytest.mark.parametrize("indptr,shape", CSR_CASES)
     @pytest.mark.parametrize("dtype", DTYPES)
     def test_forward_matches_reference(self, npu_api, indptr, shape, dtype):

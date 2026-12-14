@@ -701,6 +701,10 @@ result = ops_gnn.edge_softmax(src, indptr)
 edge_softmax_backward(output, grad_out, indptr)  # Tensor
 ```
 
+启用自动求导且输入需要梯度时，float16 和 bfloat16 输入的概率按 CSR 顺序以
+float32 保存，返回值转换为输入类型。显式反向接口直接使用传入的概率。
+如果传入已舍入的低精度概率，梯度可能与自动求导结果有差异，尤其是上游梯度较大时。
+
 `output` 是前向结果，`grad_out` 是其上游梯度（形状、dtype、设备均需与 `output`
 一致），`indptr` 为前向使用的同一份 CSR 指针。返回
 

@@ -171,6 +171,14 @@ def _edge_softmax_autograd() -> torch.autograd.Function:
 _EdgeSoftmax = _edge_softmax_autograd()
 
 
+def _apply_csr_softmax(src: torch.Tensor, indptr: torch.Tensor) -> torch.Tensor:
+    # Keep the probabilities saved by autograd in fp32. Cast outside the
+    # function so backward also receives fp32 gradients in CSR order.
+    if torch.is_grad_enabled() and src.requires_grad and src.dtype in (torch.float16, torch.bfloat16):
+        return _EdgeSoftmax.apply(src.float(), indptr).to(src.dtype)
+    return _EdgeSoftmax.apply(src, indptr)
+
+
 def edge_softmax(src: torch.Tensor, indptr: torch.Tensor,
                  edge_ids: torch.Tensor = None) -> torch.Tensor:
     """Normalize the edges of every CSR segment with a softmax on Ascend NPU.
@@ -204,16 +212,16 @@ def edge_softmax(src: torch.Tensor, indptr: torch.Tensor,
             f"indptr must be a torch.Tensor, got {type(indptr).__name__}")
     _check_arguments(src, indptr)
     if edge_ids is None:
-        return _EdgeSoftmax.apply(src, indptr)
+        return _apply_csr_softmax(src, indptr)
     _check_edge_ids(edge_ids, src)
 
     sequential = torch.arange(
         edge_ids.numel(), dtype=edge_ids.dtype, device=edge_ids.device)
     if torch.equal(edge_ids, sequential):
-        return _EdgeSoftmax.apply(src, indptr)
+        return _apply_csr_softmax(src, indptr)
 
     ids = edge_ids.contiguous()
-    csr_out = _EdgeSoftmax.apply(src.index_select(0, ids), indptr)
+    csr_out = _apply_csr_softmax(src.index_select(0, ids), indptr)
     return torch.empty_like(src).index_copy(0, ids, csr_out)
 
 
