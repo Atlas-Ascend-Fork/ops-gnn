@@ -75,6 +75,8 @@ def source(shape, dtype):
 def reference_gradient(src, index, dim, dim_size=3, log=False):
     """Differentiate the per-group reduction in float64 on CPU."""
     ref_src = src.double().requires_grad_(True)
+    if index.numel() == 0:
+        return ref_src, ref_src.clone()
     ref_out = torch.zeros_like(ref_src)
     for group in range(dim_size):
         positions = (index == group).nonzero(as_tuple=False).flatten()

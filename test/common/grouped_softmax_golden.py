@@ -79,6 +79,9 @@ def grouped_logsumexp_reference(src: torch.Tensor, index, dim: int = 0,
     shape = list(values.shape)
     shape[dim] = groups
     result = torch.full(shape, float("-inf"), dtype=torch.float64)
+    if idx.numel() == 0:
+        # An empty reduction still has an empty gradient with respect to src.
+        return result + values.sum()
     for group in range(groups):
         positions = (idx == group).nonzero(as_tuple=False).flatten()
         if positions.numel() == 0:
@@ -115,6 +118,9 @@ def grouped_std_reference(src: torch.Tensor, index, dim: int = 0, dim_size=None,
     shape = list(values.shape)
     shape[dim] = groups
     result = torch.full(shape, float("nan"), dtype=torch.float64)
+    if idx.numel() == 0:
+        # An empty reduction still has an empty gradient with respect to src.
+        return result + values.sum()
     correction = 1 if unbiased else 0
     for group in range(groups):
         positions = (idx == group).nonzero(as_tuple=False).flatten()
