@@ -11,7 +11,9 @@ See LICENSE in the root of the software repository for the full text of the Lice
 import importlib.util
 from importlib.metadata import PackageNotFoundError, version as _distribution_version
 import os
+import platform
 import sys
+import warnings
 
 import torch
 
@@ -27,6 +29,18 @@ try:
     import torch_npu
 except ImportError:
     torch_npu = None
+
+_libc_name, _libc_version = platform.libc_ver()
+if _libc_name == 'glibc' and _libc_version:
+    try:
+        _libc_major, _libc_minor = (int(part) for part in _libc_version.split('.')[:2])
+    except ValueError:
+        _libc_major = _libc_minor = 0
+    if (_libc_major, _libc_minor) >= (2, 41):
+        warnings.warn(
+            f"glibc {_libc_version} 版本暂不支持（见 README 运行环境说明），"
+            "原生扩展可能加载失败或行为异常。",
+            RuntimeWarning, stacklevel=2)
 
 try:
     _target = select_target()

@@ -11,6 +11,33 @@
 
 cmake_minimum_required(VERSION 3.18)
 
+# glibc 2.41 及以上版本暂不支持（见 README 运行环境说明）；仅告警，不终止构建。
+# ldd --version 首行存在两种常见格式：
+#   ldd (Ubuntu GLIBC 2.39-0ubuntu8.3) 2.39
+#   ldd (GNU libc) 2.41                （CentOS/RHEL/Alma 首行不含大写 GLIBC 字样）
+# 优先解析首行右括号后的版本号，取不到时回退为全文匹配 GLIBC <版本>。
+find_program(LDD_EXECUTABLE ldd)
+if(LDD_EXECUTABLE)
+  execute_process(COMMAND ${LDD_EXECUTABLE} --version
+                  OUTPUT_VARIABLE _ops_gnn_ldd_output
+                  ERROR_QUIET
+                  OUTPUT_STRIP_TRAILING_WHITESPACE)
+  set(_ops_gnn_glibc "")
+  if(_ops_gnn_ldd_output)
+    string(REPLACE "\n" ";" _ops_gnn_ldd_lines "${_ops_gnn_ldd_output}")
+    list(GET _ops_gnn_ldd_lines 0 _ops_gnn_ldd_first_line)
+    if(_ops_gnn_ldd_first_line MATCHES "\\)[ ]*([0-9]+\\.[0-9]+)")
+      set(_ops_gnn_glibc "${CMAKE_MATCH_1}")
+    elseif(_ops_gnn_ldd_output MATCHES "GLIBC[ ]+([0-9]+\\.[0-9]+)")
+      set(_ops_gnn_glibc "${CMAKE_MATCH_1}")
+    endif()
+  endif()
+  if(_ops_gnn_glibc VERSION_GREATER_EQUAL "2.41")
+    message(WARNING "glibc ${_ops_gnn_glibc} 版本暂不支持（见 README 运行环境说明），构建可能失败；继续构建。")
+  endif()
+  unset(LDD_EXECUTABLE CACHE)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
