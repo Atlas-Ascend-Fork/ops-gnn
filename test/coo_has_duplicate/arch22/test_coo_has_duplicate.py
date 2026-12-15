@@ -729,3 +729,40 @@ def test_wb_packed_key_overflow():
     with pytest.raises(RuntimeError, match="packed key overflows"):
         ops_gnn.coo_has_duplicate(torch.tensor([huge, 0], dtype=torch.long).npu(),
                                   torch.tensor([1, 1], dtype=torch.long).npu())
+
+
+def test_wb_packed_key_overflow_off_by_one():
+    int64_max = (1 << 63) - 1
+    # colMax = 2 => base = 3; (int64_max // 3) * 3 + 2 == 2**63 (overflows int64)
+    overflow_row = int64_max // 3
+    with pytest.raises(RuntimeError, match="packed key overflows"):
+        ops_gnn.coo_has_duplicate(torch.tensor([overflow_row, 0], dtype=torch.long).npu(),
+                                  torch.tensor([2, 0], dtype=torch.long).npu())
+    safe_row = (int64_max - 2) // 3
+    assert ops_gnn.coo_has_duplicate(torch.tensor([safe_row, 0], dtype=torch.long).npu(),
+                                     torch.tensor([2, 0], dtype=torch.long).npu()) is False
+
+
+def test_wb_packed_col_int64_max():
+    int64_max = (1 << 63) - 1
+    with pytest.raises(RuntimeError, match="out of int64 range"):
+        ops_gnn.coo_has_duplicate(torch.tensor([0, 0], dtype=torch.long).npu(),
+                                  torch.tensor([int64_max, 0], dtype=torch.long).npu())
+
+
+def test_rejects_mixed_negative_ids():
+    # Mixed negative & non-negative ids previously bypassed rowMax/colMax >= 0 check
+    with pytest.raises(RuntimeError, match="non-negative"):
+        ops_gnn.coo_has_duplicate(torch.tensor([-1, -1, 0], dtype=torch.long).npu(),
+                                  torch.tensor([-1, -1, 0], dtype=torch.long).npu())
+    with pytest.raises(RuntimeError, match="non-negative"):
+        ops_gnn.coo_has_duplicate(torch.tensor([4194304, 4194303], dtype=torch.long).npu(),
+                                  torch.tensor([-1, 5], dtype=torch.long).npu())
+
+
+@pytest.mark.parametrize("row_id, col_id", [(-1, 0), (0, -1)])
+def test_rejects_single_edge_with_negative_id(row_id, col_id):
+    row = torch.tensor([row_id], dtype=torch.long).npu()
+    col = torch.tensor([col_id], dtype=torch.long).npu()
+    with pytest.raises(RuntimeError, match="non-negative"):
+        ops_gnn.coo_has_duplicate(row, col)

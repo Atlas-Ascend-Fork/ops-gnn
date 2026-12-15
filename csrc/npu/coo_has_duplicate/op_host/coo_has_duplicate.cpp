@@ -48,15 +48,16 @@ void CheckNpuTensor(const torch::Tensor& tensor, const char* name)
 
 // Memory-safe native fallback: pack (row, col) into one int64 key, torch.sort on
 // device, mark adjacent equal keys. Used when ids exceed the kernel budget.
-bool HasDuplicatePacked(const torch::Tensor& row, const torch::Tensor& col)
+bool HasDuplicatePacked(const torch::Tensor& row, const torch::Tensor& col,
+                        int64_t rowMax, int64_t colMax)
 {
-    const int64_t colMax = col.amax().item<int64_t>();
-    TORCH_CHECK(colMax + 1 <= std::numeric_limits<int64_t>::max() && colMax + 1 >= 1,
+    TORCH_CHECK(colMax >= 0 && colMax < std::numeric_limits<int64_t>::max(),
                 "coo_has_duplicate: col node id out of int64 range");
-    const int64_t maxKeyBase = std::numeric_limits<int64_t>::max() / (colMax + 1);
-    TORCH_CHECK(row.le(maxKeyBase).all().item<bool>(),
+    const int64_t base = colMax + 1;
+    const int64_t maxKeyBase = (std::numeric_limits<int64_t>::max() - colMax) / base;
+    TORCH_CHECK(rowMax <= maxKeyBase,
                 "coo_has_duplicate: packed key overflows int64; node-id range too large");
-    torch::Tensor key = row.to(at::kLong) * (colMax + 1) + col.to(at::kLong);
+    torch::Tensor key = row.to(at::kLong) * base + col.to(at::kLong);
     torch::Tensor sorted, _;
     std::tie(sorted, _) = torch::sort(key, false, 0);
     return sorted.slice(0, 1).eq(sorted.slice(0, 0, sorted.numel() - 1)).any().item<bool>();
@@ -256,21 +257,34 @@ bool coo_has_duplicate(torch::Tensor row, torch::Tensor col)
 // Use the tensors' device for the raw aclrt launches (see ind2ptr/nearest).
     c10_npu::OptionalNPUGuard device_guard(row.device());
 
-    if (row.numel() < 2) {
+    const int64_t edgeCount = row.numel();
+    if (edgeCount == 0) {
         return false;
     }
 
     const auto crow = row.contiguous();
     const auto ccol = col.contiguous();
-    const int64_t rowMax = crow.amax().item<int64_t>();
-    const int64_t colMax = ccol.amax().item<int64_t>();
+    const auto bounds = torch::stack({crow.amin(), crow.amax(), ccol.amin(), ccol.amax()})
+                            .to(at::kLong)
+                            .cpu()
+                            .contiguous();
+    const int64_t* boundPtr = bounds.data_ptr<int64_t>();
+    const int64_t rowMin = boundPtr[0];
+    const int64_t rowMax = boundPtr[1];
+    const int64_t colMin = boundPtr[2];
+    const int64_t colMax = boundPtr[3];
+    TORCH_CHECK(rowMin >= 0 && colMin >= 0,
+                "coo_has_duplicate: node id must be non-negative (out of int64 range)");
+    if (edgeCount == 1) {
+        return false;
+    }
 
 #ifdef OPSGNN_DAV_2201
-    if (rowMax >= 0 && colMax >= 0 && std::max(rowMax, colMax) < kMaxNodeCount) {
+    if (std::max(rowMax, colMax) < kMaxNodeCount) {
         return HasDuplicateLsd(crow, ccol, rowMax, colMax);
     }
 #endif
-    return HasDuplicatePacked(crow, ccol);
+    return HasDuplicatePacked(crow, ccol, rowMax, colMax);
 }
 
 }  // namespace opsgnn
