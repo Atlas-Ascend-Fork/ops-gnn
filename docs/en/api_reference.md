@@ -2351,7 +2351,14 @@ keeps the first occurrence of the extremum. Unwritten output positions have
 `arg_out` set to `src.size(dim)` and contain zero if `out` is omitted.
 The APIs support explicit `dim_size`, empty and
 non-contiguous Tensors, unordered or duplicate indices, and high-contention
-indices. Only forward computation is provided.
+indices. Reverse mode is available for the additive reductions: `sum`/`add`
+propagate `grad_src[i] = grad_out[index[i]]`, and `mean` additionally divides by
+the same divisor the forward uses: the number of `index` entries written to each
+output slot. That equals the number of source elements unless `index` is
+broadcast along `dim` (the axis is missing or has length one), in which case the
+count follows `index`, matching `torch_scatter` 2.1.2. `mul`/`min`/`max` remain
+forward-only and raise `NotImplementedError` from `backward`. A supplied `out`
+is written in place and does not participate in autograd.
 
 #### Example
 

@@ -2158,7 +2158,12 @@ ops_gnn.scatter_max(src, index, dim=-1, out=None, dim_size=None)
 的 CPU 实现保留首次出现的最值。未写入位置的 `arg_out` 为 `src.size(dim)`，
 未提供 `out` 时对应的值为零。接口支持显式 `dim_size`、空 Tensor、非连续
 Tensor、无序或重复索引以及高冲突索引。
-本接口仅提供前向计算。
+反向仅对加法型归约提供：`sum`/`add` 的源梯度为
+`grad_src[i] = grad_out[index[i]]`，`mean` 再除以前向使用的除数：按 `index`
+的元素个数统计每个输出位置的写入次数，`index` 沿 `dim` 未广播时即源元素个数，
+`index` 沿 `dim` 广播（缺少该轴或长度为 1）时按 `index` 计数，与
+`torch_scatter` 2.1.2 一致；`mul`/`min`/`max` 只提供前向，调用 `backward`
+会抛出 `NotImplementedError`。传入 `out` 时为原地写入，不参与自动求导。
 
 #### 示例
 

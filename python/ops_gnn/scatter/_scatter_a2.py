@@ -90,17 +90,6 @@ def _prepare(src, index, request, native):
     return _Plan(dim, shape)
 
 
-def _native_sum(src, index, out, dim, native):
-    dim %= src.dim()
-    return run_forward(
-        src,
-        index,
-        out,
-        "sum",
-        lambda: native.scatter_a2_forward(src, index, dim, out, None, 0),
-    )[0]
-
-
 def _can_fuse_mean(src, index, request, dim):
     features = 1
     feature_start = dim + 1
@@ -117,18 +106,41 @@ def _can_fuse_mean(src, index, request, dim):
     )
 
 
-def _mean(src, index, request, plan, native):
-    output = request.out
-    if output is None:
-        output = torch.zeros(plan.shape, dtype=src.dtype, device=src.device)
-    result = _native_sum(src, index, output, plan.dim, native)
+def _sum_stage_first(request):
+    """Return whether the sum write must surface before the division.
+
+    PyTorch rejects an inference ``out`` used outside inference mode right
+    after the custom forward has written it, so ``scatter_mean`` has to stop at
+    the sum stage to expose the same value the CPU composition does.  Those
+    calls always raise, hence the nested sum node cannot reach a backward pass.
+    """
+    out = request.out
+    return (out is not None and torch.is_inference(out)
+            and not torch.is_inference_mode_enabled())
+
+
+def _native_sum(src, index, out, dim, native):
+    """Launch one native sum stage under its own autograd node."""
+    dim %= src.dim()
+    return run_forward(
+        src,
+        index,
+        out,
+        "sum",
+        lambda: native.scatter_a2_forward(src, index, dim, out, None, 0),
+        dim,
+    )[0]
+
+
+def _divide_by_count(src, index, result, plan, native):
+    """Divide a summed output by the number of sources per target slot."""
     count_dim = plan.dim if index.dim() > plan.dim else index.dim() - 1
     ones = torch.ones(index.shape, dtype=src.dtype, device=src.device)
     count_shape = list(index.shape)
     count_shape[count_dim] = result.size(plan.dim)
     count = torch.zeros(count_shape, dtype=src.dtype, device=src.device)
     try:
-        _native_sum(ones, index, count, count_dim, native)
+        native.scatter_a2_forward(ones, index, count_dim, count, None, 0)
     except IndexError as error:
         # PyTorch's scatter_add_ reports invalid count indices as RuntimeError.
         # Newer pybind translators preserve the native c10::IndexError type.
@@ -143,7 +155,39 @@ def _mean(src, index, request, plan, native):
         result.div_(count)
     else:
         result.div_(count, rounding_mode="floor")
+    return result
+
+
+def _mean(src, index, request, plan, native):
+    """Sum/count composition under a single reverse-mode node.
+
+    The native sum is launched directly here instead of through
+    ``run_forward``.  Nesting would publish an intermediate graph node that
+    the in-place division below would then invalidate, so the two-stage form is
+    kept only for the call shape that raises between the stages.
+    """
+    if _sum_stage_first(request):
+        output = request.out
+        result = _native_sum(src, index, output, plan.dim, native)
+        return _divide_by_count(src, index, result, plan, native), None
+    return run_forward(
+        src,
+        index,
+        request.out,
+        "mean",
+        lambda: _mean_core(src, index, request, plan, native),
+        request.dim,
+    )
+
+
+def _mean_core(src, index, request, plan, native):
+    output = request.out
+    if output is None:
+        output = torch.zeros(plan.shape, dtype=src.dtype, device=src.device)
+    result, _ = native.scatter_a2_forward(src, index, plan.dim, output, None, 0)
+    _divide_by_count(src, index, result, plan, native)
     return result, None
+
 
 
 def _storage_view(buffer, offset, length):
@@ -250,6 +294,7 @@ def _run_prepared_native(src, index, request, dim, native):
         request.out,
         request.reduce,
         lambda: native.scatter_a2_forward(src, index, dim, request.out, request.dim_size, _CODES[request.reduce]),
+        request.dim,
     )
 
 
@@ -291,5 +336,5 @@ def forward(src, index, request, native):
         if request.reduce == "mean" and request.out is not None:
             if torch.is_inference(request.out) and not torch.is_inference_mode_enabled():
                 effective = replace(request, reduce="sum")
-        return run_forward(src, index, request.out, request.reduce, lambda: _l2(src, index, effective))
+        return run_forward(src, index, request.out, request.reduce, lambda: _l2(src, index, effective), request.dim)
     return _mean(src, index, request, plan, native)

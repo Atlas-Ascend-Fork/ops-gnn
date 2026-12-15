@@ -1113,3 +1113,102 @@ def test_hot_target_probe_survives_outlier_target_ids(reduce):
         )
     else:
         _assert_match(actual, expected, torch.float32)
+
+
+# ---------------------------------------------------------------------------
+# Reverse mode for the additive reductions
+# ---------------------------------------------------------------------------
+# sum/add/mean define grad_src[i] = grad_out[index[i]] (divided by the number of
+# sources sharing a target for mean).  The shared matrix below is rebuilt from
+# torch's index_add on the CPU, so it never depends on torch_scatter.
+
+_BACKWARD = runpy.run_path(
+    Path(__file__).resolve().parents[1] / "_backward_cases.py"
+)
+_backward_reference = _BACKWARD["backward_reference"]
+BACKWARD_CASES = _BACKWARD["BACKWARD_CASES"]
+
+
+@pytest.mark.parametrize(
+    "shape,index_values,dim,dim_size,reduce,dtype,tol", BACKWARD_CASES
+)
+def test_backward_matches_index_add(shape, index_values, dim, dim_size, reduce, dtype, tol):
+    torch.npu.set_device(DEVICE_ID)
+    torch.manual_seed(0)
+    base = torch.randn(*shape, dtype=dtype)
+    index = torch.tensor(index_values, dtype=torch.long)
+    reference, ref_src = _backward_reference(
+        base, index, dim % len(shape), dim_size, reduce
+    )
+    grad = torch.randn_like(reference)
+    reference.backward(grad)
+
+    fn = {"sum": scatter_sum, "add": scatter_add, "mean": scatter_mean}[reduce]
+    src = base.clone().requires_grad_(True)
+    actual = fn(src.npu(), index.npu(), dim=dim, dim_size=dim_size)
+    actual.backward(grad.npu())
+
+    torch.testing.assert_close(actual.cpu(), reference.detach(), rtol=tol, atol=tol)
+    if src.grad is None:
+        raise AssertionError("scatter backward did not populate src.grad")
+    torch.testing.assert_close(
+        src.grad.cpu().float(), ref_src.grad.float(), rtol=tol, atol=tol
+    )
+
+
+def test_backward_generic_scatter_entry_and_accumulation():
+    torch.npu.set_device(DEVICE_ID)
+    torch.manual_seed(1)
+    base = torch.randn(6, 3, dtype=torch.float32)
+    index = torch.tensor([0, 1, 0, 1, 2, 2], dtype=torch.long)
+    grad = torch.tensor(
+        [[1.0, 2.0, -1.0], [0.5, -0.5, 0.25], [1.5, 0.0, 2.0]],
+        dtype=torch.float32,
+    )
+
+    src = base.clone().requires_grad_(True)
+    out = scatter(src.npu(), index.npu(), dim=0, dim_size=3, reduce="sum")
+    out.backward(grad.npu())
+    first = src.grad.clone()
+    out = scatter(src.npu(), index.npu(), dim=0, dim_size=3, reduce="sum")
+    out.backward(grad.npu())
+
+    reference, ref_src = _backward_reference(base, index, 0, 3, "sum")
+    reference.backward(grad, retain_graph=True)
+    reference.backward(grad)
+
+    torch.testing.assert_close(first.cpu(), ref_src.grad / 2, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(src.grad.cpu(), ref_src.grad, rtol=1e-6, atol=1e-6)
+
+
+def test_backward_empty_index_is_zero_gradient():
+    torch.npu.set_device(DEVICE_ID)
+    src = torch.randn(0, 2, device="npu", requires_grad=True)
+    index = torch.empty(0, dtype=torch.long, device="npu")
+    out = scatter_sum(src, index, dim=0, dim_size=0)
+    out.sum().backward()
+    if src.grad is None or torch.count_nonzero(src.grad).item() != 0:
+        raise AssertionError("empty scatter backward must produce a zero gradient")
+    if tuple(out.shape) != (0, 2):
+        raise AssertionError(f"unexpected empty output shape {tuple(out.shape)}")
+
+
+@pytest.mark.parametrize("reduce", ["mul", "min", "max"])
+def test_backward_forward_only_reductions_raise(reduce):
+    torch.npu.set_device(DEVICE_ID)
+    src = torch.randn(4, 2, device="npu", requires_grad=True)
+    index = torch.tensor([0, 1, 1, 0], device="npu")
+    out = scatter(src, index, dim=0, reduce=reduce)
+    value = out[0] if isinstance(out, tuple) else out
+    with pytest.raises(NotImplementedError):
+        value.sum().backward()
+
+
+def test_backward_min_max_forward_output_stays_available():
+    torch.npu.set_device(DEVICE_ID)
+    src = torch.tensor([[1.0, 5.0], [3.0, 7.0]], device="npu")
+    index = torch.tensor([0, 0], device="npu")
+    values, arg = scatter_max(src, index, dim=0)
+    torch.testing.assert_close(values.cpu(), torch.tensor([[3.0, 7.0]]))
+    if arg.cpu().tolist() != [[1, 1]]:
+        raise AssertionError(f"unexpected arg_out {arg.cpu().tolist()}")

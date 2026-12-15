@@ -11,6 +11,9 @@
 The public call surface intentionally matches torch_scatter 2.1.2.  Index
 broadcasting and validation happen here.  Contiguous L1 NPU tensors are sent
 to the Ascend C extension; float64/int64 use the documented CPU fallback.
+
+Reverse mode covers the additive reductions (``sum``/``add``/``mean``) through
+``_scatter_autograd``; ``mul``/``min``/``max`` stay forward-only.
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 import torch
+
+from ._scatter_autograd import run_forward
 
 
 def broadcast(src: torch.Tensor, other: torch.Tensor, dim: int) -> torch.Tensor:
@@ -564,15 +569,11 @@ def _run_npu(
     return result, arg_result if is_minmax else None
 
 
-def _scatter_forward(
-    src: torch.Tensor, index: torch.Tensor, request: _ScatterRequest
+def _execute_plan(
+    src: torch.Tensor, index: torch.Tensor, request: _ScatterRequest,
+    plan: _PreparedScatter,
 ) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
-    if _scatter_npu is not None and _scatter_npu.npu_arch == "dav-2201":
-        if not native_available():
-            raise RuntimeError("The loaded A2 extension does not implement Scatter")
-        return _a2_forward(src, index, request, _scatter_npu)
-    plan = _prepare_scatter(src, index, request)
-
+    """Run one planned reduction; the autograd graph stays outside this call."""
     # torch_scatter.scatter_mean builds its count tensor from the *original*
     # index.shape before broadcasting.  When index has no axis at ``dim``, the
     # upstream implementation reduces the last index axis instead.  Therefore
@@ -614,6 +615,20 @@ def _scatter_forward(
         src_work, index_work, reference_request, plan.output_shape
     )
     return _copy_back_if_needed(result, plan.original_out), arg_result
+
+
+def _scatter_forward(
+    src: torch.Tensor, index: torch.Tensor, request: _ScatterRequest
+) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+    if _scatter_npu is not None and _scatter_npu.npu_arch == "dav-2201":
+        if not native_available():
+            raise RuntimeError("The loaded A2 extension does not implement Scatter")
+        return _a2_forward(src, index, request, _scatter_npu)
+    plan = _prepare_scatter(src, index, request)
+    return run_forward(
+        src, index, request.out, request.reduce,
+        lambda: _execute_plan(src, index, request, plan), plan.dim
+    )
 
 
 def scatter_sum(src: torch.Tensor,
