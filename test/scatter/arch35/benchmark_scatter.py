@@ -143,8 +143,8 @@ def validate_args(args):
         raise RuntimeError("Ascend NPU is not available")
     if args.warmup < 0 or args.repeat < 1:
         raise ValueError("warmup must be non-negative and repeat must be positive")
-    if args.threshold <= 0:
-        raise ValueError("threshold must be positive")
+    if not math.isfinite(args.threshold) or args.threshold <= 0:
+        raise ValueError("threshold must be finite and positive")
     for reduce in args.reductions:
         if reduce not in A100_MS:
             raise ValueError(f"unsupported performance reduction: {reduce}")
