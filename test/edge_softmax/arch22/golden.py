@@ -36,7 +36,7 @@ def reference(src, indptr, edge_ids=None):
     return torch.empty_like(csr_out).index_copy(0, ids, csr_out)
 
 
-def gradient(src, indptr):
+def gradient(src, indptr, edge_ids=None):
     """Return the float64 forward of ``reference`` with an autograd graph."""
     ref_src = src.to(torch.float64).requires_grad_(True)
-    return ref_src, reference(ref_src, indptr)
+    return ref_src, reference(ref_src, indptr, edge_ids)

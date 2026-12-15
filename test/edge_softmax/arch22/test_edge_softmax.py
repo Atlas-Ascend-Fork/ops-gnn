@@ -136,6 +136,34 @@ class TestEdgeSoftmax:
         assert_close(src_npu.grad, ref_src.grad, dtype)
 
     @pytest.mark.npu
+    @pytest.mark.parametrize("edge_ids", EDGE_ID_CASES)
+    @pytest.mark.parametrize("id_dtype", (torch.int32, torch.int64))
+    @pytest.mark.parametrize("dtype", DTYPES)
+    def test_backward_with_edge_ids(self, npu_api, edge_ids, id_dtype, dtype):
+        """Autograd and the explicit backward restore the original edge order."""
+        src, ptr = _case([0, 2, 2, 5, 6], (6, 3), dtype)
+        grad = source((6, 3), dtype)
+        ids = torch.tensor(edge_ids, dtype=id_dtype)
+        src_npu = src.npu().requires_grad_(True)
+        grad_npu = grad.npu()
+        ids_npu = ids.npu()
+        ptr_npu = ptr.npu()
+
+        out = npu_api.edge_softmax(src_npu, ptr_npu, ids_npu)
+        out.backward(grad_npu)
+
+        csr_out = out.detach().index_select(0, ids_npu)
+        csr_grad_out = grad_npu.index_select(0, ids_npu)
+        csr_grad = npu_api.edge_softmax_backward(csr_out, csr_grad_out, ptr_npu)
+        explicit = torch.empty_like(grad_npu).index_copy(0, ids_npu, csr_grad)
+        assert_close(explicit, src_npu.grad.cpu(), dtype)
+
+        ref_src, ref_out = _golden.gradient(src, ptr, ids)
+        ref_out.backward(grad.to(torch.float64))
+        assert_close(src_npu.grad, ref_src.grad, dtype)
+        assert_close(explicit, ref_src.grad, dtype)
+
+    @pytest.mark.npu
     @pytest.mark.parametrize("dtype", DTYPES)
     def test_output_metadata(self, npu_api, dtype):
         src, ptr = _case([0, 3, 6], (6, 4), dtype)
@@ -150,10 +178,17 @@ class TestEdgeSoftmax:
     @pytest.mark.npu
     def test_int64_indptr(self, npu_api):
         src, ptr = _case([0, 2, 5], (5, 4), torch.float32)
+        ptr64 = ptr.to(torch.int64).npu()
 
-        out = npu_api.edge_softmax(src.npu(), ptr.to(torch.int64).npu())
-
+        out = npu_api.edge_softmax(src.npu(), ptr64)
         assert_close(out, _golden.reference(src, ptr), torch.float32)
+
+        grad = source((5, 4), torch.float32)
+        src_npu = src.npu().requires_grad_(True)
+        npu_api.edge_softmax(src_npu, ptr64).backward(grad.npu())
+        ref_src, ref_out = _golden.gradient(src, ptr)
+        ref_out.backward(grad.to(torch.float64))
+        assert_close(src_npu.grad, ref_src.grad, torch.float32)
 
     @pytest.mark.npu
     def test_non_contiguous_source(self, npu_api):

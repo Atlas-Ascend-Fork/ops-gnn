@@ -13,10 +13,12 @@ The COO baseline expands the CSR pointer into one row index per edge with
 indices are measured. A shuffled DGL graph additionally supplies a non-sequential
 CSC ``data`` permutation. Its native forward is compared with the direct
 ops-gnn kernel and the ``edge_ids`` gather/kernel/scatter path on identical
-inputs. The existing forward+backward COO comparison is retained.
+inputs. ``--dgl-backward`` additionally enables the native backward comparison.
+The existing forward+backward COO comparison is retained.
 """
 
 import argparse
+from functools import partial
 import logging
 import os
 
@@ -40,6 +42,8 @@ def _arguments():
     parser.add_argument("--iters", type=int, default=50)
     parser.add_argument("--skip-dgl", action="store_true",
                         help="Do not import or benchmark the DGL native path.")
+    parser.add_argument("--dgl-backward", action="store_true",
+                        help="Also validate and time the DGL native backward.")
     return parser.parse_args()
 
 
@@ -83,10 +87,8 @@ def _make_dgl_graph(dgl, device, nodes, degree, edges):
     return graph, indptr, edge_ids
 
 
-def _validate_dgl(ops_gnn, dgl, graph, src, indptr, edge_ids, dtype):
-    """Check native parity and repeated-call stability before timing."""
-    actual = ops_gnn.edge_softmax(src, indptr, edge_ids)
-    expected = dgl.ops.edge_softmax(graph, src)
+def _assert_dgl_close(actual, expected, dtype):
+    """Compare one ops-gnn result with DGL and return its maximum difference."""
     tolerances = {
         torch.float16: {"rtol": 2e-2, "atol": 2e-2},
         torch.float32: {"rtol": 1e-5, "atol": 1e-5},
@@ -95,29 +97,75 @@ def _validate_dgl(ops_gnn, dgl, graph, src, indptr, edge_ids, dtype):
     if tolerance is None:
         raise ValueError(f"no DGL differential tolerance for {dtype}")
     actual_cpu = actual.cpu()
+    expected_cpu = expected.cpu()
     torch.testing.assert_close(
-        actual_cpu, expected.cpu(), equal_nan=True, **tolerance)
+        actual_cpu, expected_cpu, equal_nan=True, **tolerance)
+    return (actual_cpu.float() - expected_cpu.float()).abs().max().item()
+
+
+def _backward_differential(ops_gnn, dgl, graph, src, grad, indptr, edge_ids,
+                           dtype):
+    """Compare native and ops-gnn gradients, including repeated-call stability."""
+    op_src = src.clone().requires_grad_(True)
+    native_src = src.clone().requires_grad_(True)
+    op_out = ops_gnn.edge_softmax(op_src, indptr, edge_ids)
+    native_out = dgl.ops.edge_softmax(graph, native_src)
+    op_grad = torch.autograd.grad(op_out, op_src, grad)[0]
+    native_grad = torch.autograd.grad(native_out, native_src, grad)[0]
+    diff = _assert_dgl_close(op_grad, native_grad, dtype)
+
+    repeat_src = src.clone().requires_grad_(True)
+    repeat_out = ops_gnn.edge_softmax(repeat_src, indptr, edge_ids)
+    repeat_grad = torch.autograd.grad(repeat_out, repeat_src, grad)[0]
+    repeat_diff = _assert_dgl_close(repeat_grad, op_grad, dtype)
+    return diff, repeat_diff
+
+
+def _validate_dgl(ops_gnn, dgl, graph, src, grad, indptr, edge_ids, dtype,
+                  include_backward):
+    """Check native forward/backward parity and stability before timing."""
+    actual = ops_gnn.edge_softmax(src, indptr, edge_ids)
+    expected = dgl.ops.edge_softmax(graph, src)
+    diff = _assert_dgl_close(actual, expected, dtype)
     repeat_diff = 0.0
     for _ in range(2):
-        repeated = ops_gnn.edge_softmax(src, indptr, edge_ids).cpu()
-        torch.testing.assert_close(
-            repeated, actual_cpu, equal_nan=True, **tolerance)
+        repeated = ops_gnn.edge_softmax(src, indptr, edge_ids)
         repeat_diff = max(
-            repeat_diff, (repeated.float() - actual_cpu.float()).abs().max().item())
-    diff = (actual_cpu.float() - expected.cpu().float()).abs().max().item()
+            repeat_diff, _assert_dgl_close(repeated, actual, dtype))
+    if not include_backward:
+        logging.info(
+            "DGL native forward differential: %.6e (repeat %.6e)",
+            diff, repeat_diff)
+        return
+    backward_diff, backward_repeat = _backward_differential(
+        ops_gnn, dgl, graph, src, grad, indptr, edge_ids, dtype)
     logging.info(
-        "DGL native differential: max_abs_diff=%.6e; repeat diff=%.6e",
-        diff, repeat_diff)
+        "DGL native differential: forward=%.6e (repeat %.6e); "
+        "backward=%.6e (repeat %.6e)",
+        diff, repeat_diff, backward_diff, backward_repeat)
+
+
+def _remapped_step(ops_gnn, src, indptr, edge_ids, grad):
+    """One forward+backward step through the original edge-ID mapping."""
+    out = ops_gnn.edge_softmax(src, indptr, edge_ids)
+    return torch.autograd.grad(out, src, grad)
+
+
+def _native_step(dgl_module, dgl_graph, src, grad):
+    """One forward+backward step through DGL's native autograd."""
+    out = dgl_module.ops.edge_softmax(dgl_graph, src)
+    return torch.autograd.grad(out, src, grad)
 
 
 def _measure(ops_gnn, graph, args, dgl_module=None, dgl_graph=None):
-    """Time direct, COO, remapped and DGL-native forward paths."""
+    """Time direct, COO, remapped and DGL-native forward/backward paths."""
     src, indptr, index, grad, nodes, edge_ids = graph
     # Gradients accumulate into the leaf otherwise, so every step goes through
     # `torch.autograd.grad`, which frees the graph after each call.
     op_src = src.clone().requires_grad_(True)
     coo_src = src.clone().requires_grad_(True)
     rebuild_src = src.clone().requires_grad_(True)
+    remap_src = src.clone().requires_grad_(True)
 
     def op_forward():
         return ops_gnn.edge_softmax(src, indptr)
@@ -146,10 +194,15 @@ def _measure(ops_gnn, graph, args, dgl_module=None, dgl_graph=None):
             dim_size=nodes)
         return torch.autograd.grad(out, rebuild_src, grad)
 
+    remap_step = partial(_remapped_step, ops_gnn, remap_src, indptr, edge_ids, grad)
     forward = [op_forward, coo_forward, rebuild_forward, remap_forward]
+    step = [op_step, coo_step, rebuild_step, remap_step]
     if dgl_graph is not None:
         forward.append(lambda: dgl_module.ops.edge_softmax(dgl_graph, src))
-    step = [op_step, coo_step, rebuild_step]
+        if args.dgl_backward:
+            native_src = src.clone().requires_grad_(True)
+            step.append(partial(
+                _native_step, dgl_module, dgl_graph, native_src, grad))
     return {
         "forward": [_timed(f, args.warmup, args.iters) for f in forward],
         "step": [_timed(s, args.warmup, args.iters) for s in step],
@@ -172,12 +225,18 @@ def _report(args, edges, result):
         logging.info(
             "DGL native forward: %.3f ms | remapped ops-gnn speedup %.2fx",
             native, _ratio(remapped, native))
-    operator, cached, rebuilt = result["step"]
+    operator, cached, rebuilt, remapped = result["step"][:4]
     logging.info(
         "forward+backward: operator %.3f ms | cached composition %.3f ms "
         "(%.2fx) | rebuilding composition %.3f ms (%.2fx)",
         operator, cached, _ratio(operator, cached), rebuilt,
         _ratio(operator, rebuilt))
+    logging.info("forward+backward with edge_ids remap: %.3f ms", remapped)
+    if len(result["step"]) == 5:
+        native = result["step"][4]
+        logging.info(
+            "DGL native forward+backward: %.3f ms | remapped ops-gnn "
+            "speedup %.2fx", native, _ratio(remapped, native))
 
 
 def main():
@@ -209,7 +268,8 @@ def main():
         dgl_graph, indptr, edge_ids = _make_dgl_graph(
             dgl, device, args.nodes, args.degree, edges)
         _validate_dgl(
-            ops_gnn, dgl, dgl_graph, src, indptr, edge_ids, dtype)
+            ops_gnn, dgl, dgl_graph, src, grad, indptr, edge_ids, dtype,
+            args.dgl_backward)
     else:
         indptr = torch.arange(
             0, args.nodes + 1, dtype=torch.int32, device=device) * args.degree
