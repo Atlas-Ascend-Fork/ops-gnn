@@ -198,3 +198,103 @@ def test_scalar_rejects_bad_arguments(case):
         src = torch.ones(4, dtype=torch.int8)
     with pytest.raises(RuntimeError, match='index_select'):
         ops_gnn.index_select_scalar(src.npu(), position)
+
+
+# ---------------------------------------------------------------------------
+# Reverse mode: scatter-add the output gradient onto the flattened source
+# ---------------------------------------------------------------------------
+
+def _backward_reference(src_shape, index, grad):
+    flat = torch.zeros(src_shape[0], dtype=torch.float64)
+    flat.index_add_(0, index.reshape(-1).to(torch.long), grad.reshape(-1).to(torch.float64))
+    return flat.reshape(src_shape)
+
+
+@pytest.mark.parametrize('index_dtype', _INDEX_DTYPES)
+@pytest.mark.parametrize('data_dtype', _FLOAT_DTYPES)
+def test_backward_matches_index_add(data_dtype, index_dtype):
+    if data_dtype == torch.float64:
+        # float64 reverse goes through the scatter CPU fallback, which is only
+        # available on the validated PyTorch versions; skip where it refuses.
+        probe = torch.zeros(2, dtype=torch.float64, device='npu')
+        probe_index = torch.zeros(2, dtype=torch.int64, device='npu')
+        try:
+            ops_gnn.scatter_sum(probe, probe_index, dim=0, dim_size=1)
+        except RuntimeError as error:
+            pytest.skip(f'float64 reverse unavailable here: {error}')
+    generator = torch.Generator().manual_seed(11)
+    src_cpu = _source(257, data_dtype)
+    index = torch.randint(257, (300,), generator=generator, dtype=index_dtype)
+    grad_cpu = torch.randn(300, dtype=data_dtype)
+
+    src = src_cpu.npu().requires_grad_(True)
+    out = ops_gnn.index_select(src, index.npu())
+    out.backward(grad_cpu.npu())
+
+    expected = _backward_reference(tuple(src_cpu.shape), index, grad_cpu)
+    if src.grad is None:
+        raise AssertionError('index_select backward did not populate src.grad')
+    if src.grad.shape != src_cpu.shape or src.grad.dtype != src_cpu.dtype:
+        raise AssertionError(f'unexpected gradient {tuple(src.grad.shape)}/{src.grad.dtype}')
+    torch.testing.assert_close(src.grad.cpu().float(), expected.float(), rtol=1e-3, atol=1e-3)
+
+
+def test_backward_flat_two_dim_source():
+    src_cpu = _source(11, torch.float32).reshape(11, 1)
+    index = torch.tensor([10, 0, 3, 3])
+    grad = torch.tensor([1.0, 2.0, 3.0, 4.0])
+
+    src = src_cpu.npu().requires_grad_(True)
+    out = ops_gnn.index_select(src, index.npu())
+    if out.dim() != 1:
+        raise AssertionError(f'index_select returned rank {out.dim()}')
+    out.backward(grad.npu())
+
+    expected = _backward_reference(tuple(src_cpu.shape), index, grad)
+    torch.testing.assert_close(src.grad.cpu(), expected.float(), rtol=1e-6, atol=1e-6)
+
+
+def test_backward_empty_index_is_zero_gradient():
+    src = torch.randn(16, dtype=torch.float32, device='npu', requires_grad=True)
+    out = ops_gnn.index_select(src, torch.empty(0, dtype=torch.int64, device='npu'))
+    out.sum().backward()
+    if src.grad is None or torch.count_nonzero(src.grad).item() != 0:
+        raise AssertionError('empty index_select backward must produce a zero gradient')
+
+
+def test_backward_accumulates_over_two_passes():
+    src_cpu = torch.arange(8, dtype=torch.float32)
+    index = torch.tensor([1, 1, 6])
+    grad = torch.tensor([1.0, 2.0, 4.0])
+
+    src = src_cpu.npu().requires_grad_(True)
+    ops_gnn.index_select(src, index.npu()).backward(grad.npu())
+    source_out = ops_gnn.index_select(src, index.npu())
+    source_out.backward(grad.npu())
+
+    expected = _backward_reference(tuple(src_cpu.shape), index, grad) * 2
+    torch.testing.assert_close(src.grad.cpu(), expected.float(), rtol=1e-6, atol=1e-6)
+
+
+def test_backward_non_contiguous_source():
+    backing = (torch.arange(32, dtype=torch.float32, device='npu') * 0.5).requires_grad_(True)
+    src = backing[::2]
+    if src.is_contiguous():
+        raise AssertionError('test setup must produce a non-contiguous source')
+    ops_gnn.index_select(src, torch.tensor([0, 5, 5], device='npu')).sum().backward()
+    if backing.grad is None:
+        raise AssertionError('gradient did not reach the backing storage')
+    expected_even = torch.zeros(16)
+    expected_even[0] = 1.0
+    expected_even[5] = 2.0
+    torch.testing.assert_close(backing.grad[::2].cpu(), expected_even, rtol=0, atol=0)
+    if torch.count_nonzero(backing.grad[1::2]).item() != 0:
+        raise AssertionError('odd backing positions must not receive gradient')
+
+
+def test_integer_source_stays_forward_only():
+    src = torch.arange(8, dtype=torch.int64, device='npu')
+    out = ops_gnn.index_select(src, torch.tensor([0, 1], device='npu'))
+    if out.requires_grad or out.grad_fn is not None:
+        raise AssertionError('integer index_select must not build a graph')
+    torch.testing.assert_close(out.cpu(), torch.tensor([0, 1]), rtol=0, atol=0)

@@ -1146,14 +1146,14 @@ def index_select_scalar(
 
 **功能说明：**
 
-迁移自 DGL 的 `aten::IndexSelect`，用于按任意索引从扁平张量中取值。算子只实现前向原始位拷贝，不提供反向实现。
+迁移自 DGL 的 `aten::IndexSelect`，用于按任意索引从扁平张量中取值。前向为原始位拷贝；`float32`/`float64` 源张量支持反向，把输出梯度按 `index` 累加回扁平源张量：`grad_src.reshape(-1)[i] = sum_{j : index[j] = i} grad_out[j]`。`float32` 反向由 NPU 上的 `scatter_sum` 前向完成；`float64` 反向经 `scatter_sum` 的同步 CPU 回退完成，伴随一次 device-to-host 拷贝与告警，且仅在已验证的 PyTorch 版本（2.7.1 / 2.12.0）上可用。`int32`/`int64` 源张量不能求导，保持仅前向。
 
 **注意事项：**
 
 - `src` 的首维必须等于元素总数；满足该约束的形状均可（如 `(n,)`、`(n, 1)`）
 - host 侧会校验所有 `index` 落在 `[0, src.numel())` 内，越界（含负数）直接抛出错误，不会启动 kernel
 - 空 `index` 直接返回空张量，不启动 kernel；`index` 非空时 `src` 不能为空
-- 支持非连续 `src/index`；使用当前 PyTorch NPU stream，不创建或同步私有 ACL stream
+- 支持非连续 `src/index`；前向与 `float32` 反向使用当前 PyTorch NPU stream，不创建或同步私有 ACL stream；`float64` 反向的同步 CPU 回退会等待并做 device-to-host 拷贝
 - `index_select_scalar` 为单元素 device-to-host 拷贝，调用同步
 
 **使用示例：**

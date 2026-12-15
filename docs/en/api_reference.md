@@ -1229,14 +1229,14 @@ def index_select_scalar(
 
 **Description:**
 
-Ported from DGL's `aten::IndexSelect`: gathers arbitrary indices from a flat tensor. It performs a raw element copy only and has no backward implementation.
+Ported from DGL's `aten::IndexSelect`: gathers arbitrary indices from a flat tensor. The forward is a raw element copy. `float32`/`float64` sources support reverse mode, which scatters the output gradient back onto the flattened source: `grad_src.reshape(-1)[i] = sum_{j : index[j] = i} grad_out[j]`. `float32` reverses through the NPU `scatter_sum` forward; `float64` reverses through its synchronous CPU fallback, which copies to the host, emits a runtime warning, and is only available on the validated PyTorch versions (2.7.1 / 2.12.0). `int32`/`int64` sources cannot require gradients and stay forward-only.
 
 **Notes:**
 
 - The first dimension of `src` must equal its element count; any such shape is accepted (e.g. `(n,)`, `(n, 1)`)
 - The host validates every `index` against `[0, src.numel())`; out-of-range values (including negative ones) raise an error before the kernel is launched
 - An empty `index` returns an empty tensor without launching the kernel; a non-empty `index` requires a non-empty `src`
-- Non-contiguous `src/index` are supported; the kernel runs on the current PyTorch NPU stream and never creates or synchronizes a private ACL stream
+- Non-contiguous `src/index` are supported; the forward and the `float32` reverse run on the current PyTorch NPU stream and never create or synchronize a private ACL stream; the `float64` reverse waits for its synchronous CPU fallback and copies to and from the host
 - `index_select_scalar` performs a single-element device-to-host copy and therefore synchronizes
 
 **Example:**
