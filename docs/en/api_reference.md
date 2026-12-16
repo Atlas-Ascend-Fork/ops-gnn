@@ -4084,6 +4084,93 @@ NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate
 
 ## Testing Guide
 
+### neighbor_sampler — PyG Neighbor Sampling
+
+```python
+def neighbor_sampler(
+    rowptr: Tensor,
+    col: Tensor,
+    seed: Tensor,
+    num_neighbors: Sequence[int],
+    node_time: Optional[Tensor] = None,
+    edge_time: Optional[Tensor] = None,
+    seed_time: Optional[Tensor] = None,
+    edge_weight: Optional[Tensor] = None,
+    csc: bool = False,
+    replace: bool = False,
+    directed: bool = True,
+    disjoint: bool = False,
+    temporal_strategy: str = "uniform",
+    return_edge_id: bool = True,
+    rng_seed: Optional[int] = None,
+    random_seed: Optional[int] = None,
+) -> Tuple[Tensor, Tensor, Tensor, Optional[Tensor], List[int], List[int]]:
+```
+
+Native Ascend A2/A3 (arch22 / `dav-2201`) counterpart of PyG's
+`torch.ops.pyg.neighbor_sample`, the primitive behind
+`torch_geometric.sampler.NeighborSampler`. It performs homogeneous multi-hop
+neighbor sampling and returns the sampled local subgraph together with global
+node/edge mappings. `neighbor_sample` is an alias of the same implementation.
+
+- `rowptr` / `col`: 1-D int32/int64 CSR (`colptr`/`row` when `csc=True`) on one
+  NPU. `rowptr` has length `N + 1`, is non-decreasing, starts non-negative and
+  ends at `col.numel()`; column entries are in `[0, N)`. `seed` is a 1-D tensor
+  of seed nodes in `[0, N)` with the same dtype/device.
+- `num_neighbors`: per-hop fanouts (a list or single int); each entry is `-1`
+  (keep all neighbors) or non-negative. `replace=True` samples with replacement;
+  otherwise sampling is without replacement. `csc=True` only swaps the returned
+  edge endpoint orientation; the input adjacency rows keep their meaning.
+- `edge_weight`: optional 1-D non-negative floating weights
+  (float16/float32/float64) for proportional sampling; mutually exclusive with
+  temporal sampling. FP64 weights are validated and normalized per row in
+  double precision before FP32 conversion so tiny positive rows do not
+  underflow; the kernel scales each row by its maximum weight to keep CDF sums
+  finite. Without replacement and `count < population`, exactly `count` unique
+  edges are returned (pyg-lib parity): remaining zero-weight edges fill after
+  positive weights are exhausted. With replacement, zero-weight edges are
+  never sampled.
+- Temporal sampling: choose one of `node_time` (length `N`) or `edge_time`
+  (length `E`), requires `disjoint=True` and per-row neighborhoods sorted by
+  time. `seed_time` overrides seed timestamps; it defaults to `node_time[seed]`
+  and is required for `edge_time`. `temporal_strategy` is `uniform` or `last`.
+  Weighted temporal sampling is not supported.
+- `directed=False` (undirected induced subgraph) is not supported and raises.
+- With `disjoint=True` every seed gets an independent subgraph and `node` has
+  shape `[M, 2]` with `(batch_id, original_node_id)` rows. Otherwise `node` is a
+  1-D global node list with seeds first and newly discovered nodes appended in
+  first-seen order.
+- Returns `(row, col, node, edge_id, num_sampled_nodes, num_sampled_edges)`:
+  `row`/`col` are local edge endpoints (`row` is the center and `col` the
+  neighbor by default, swapped when `csc=True`); `edge_id` holds original `col`
+  edge indices (`None` when `return_edge_id=False`); the last two values are
+  Python lists of per-hop sampled node/edge counts, with the first node count
+  equal to `seed.numel()`. All index tensors share the input index dtype/device.
+- Sampling is reproducible with `rng_seed` (or `random_seed`, in `[0, 2**32)`);
+  when omitted a seed is drawn from the PyTorch CPU RNG. The kernel runs on the
+  current NPU stream and synchronizes once to read per-hop counts and shrink
+  exact outputs; validation reads a few device scalars. Only an `arch22` native
+  kernel is provided (`csrc/npu/neighbor_sampler/`).
+
+```python
+import torch
+import ops_gnn
+
+rowptr = torch.tensor([0, 2, 3, 3], dtype=torch.long, device="npu")
+col = torch.tensor([1, 2, 0, 0], dtype=torch.long, device="npu")
+seed = torch.tensor([0], dtype=torch.long, device="npu")
+row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \
+    ops_gnn.neighbor_sampler(rowptr, col, seed, [-1], rng_seed=1)
+# node -> [0, 1, 2], row -> [0, 0], col_out -> [1, 2], edge_id -> [0, 1]
+```
+
+Tests live in `test/neighbor_sampler/arch22/`: `golden.py` contains the Python
+reference and invariant checker, `test_neighbor_sampler.py` covers int32/int64,
+multiple hops, replacement, `csc`, `disjoint`, edge weights (including zero-weight
+fill, FP64 tiny positives and large finite weights), node/edge temporal sampling,
+edge cases and invalid inputs, and `benchmark_neighbor_sampler.py` provides a
+latency benchmark.
+
 ### Running Tests
 
 ```sh

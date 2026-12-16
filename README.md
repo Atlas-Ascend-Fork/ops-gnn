@@ -219,6 +219,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `csr_get_row_data` | CSR 行取值：按行号拼接所选行的全部条目值（对齐 DGL `CSRGetRowData`） | NPU（A2/A3 arch22；950 arch35） | [csr_get_row_data — CSR 行取值拼接](docs/zh/api_reference.md#csr_get_row_data--csr-行取值拼接) |
 | `index_sort` | 稳定索引排序，返回排序结果与置换（对齐 PyG） | NPU（A2/A3、950） | [index_sort — 稳定索引排序](docs/zh/api_reference.md#index_sort--稳定索引排序) |
 | `sort_edge_index` | COO 边表按源/目标节点排序并搬移边属性（对齐 PyG） | NPU（A2/A3、950） | [sort_edge_index — COO 边表排序](docs/zh/api_reference.md#sort_edge_index--coo-边表排序) |
+| `neighbor_sampler` / `neighbor_sample` | 多跳均匀/加权/时序邻居采样与本地子图映射（对齐 PyG `neighbor_sample`） | NPU（A2/A3，arch22） | [neighbor_sampler — PyG 邻居采样](docs/zh/api_reference.md#neighbor_sampler--pyg-邻居采样) |
 | `scatter` / `scatter_*` | 与 torch_scatter 对齐的索引分组归约 | NPU / CPU float64、int64 回退 | [scatter — Scatter 系列归约](docs/zh/api_reference.md#scatter--scatter-系列归约) |
 | `spmm` | CSR copy/binary 消息与 sum/max/min/mean 聚合 | NPU（A2/A3 arch22；950 arch35） | [spmm — 一维与二维 CSR 聚合](docs/zh/api_reference.md#spmm--csr-通用聚合) |
 | `bspmm` | 三维及更高维 CSR copy/binary 消息聚合 | NPU（A2/A3 arch22；950 arch35） | [bspmm — 高维 CSR 聚合](docs/zh/api_reference.md#bspmm--批量-csr-通用聚合) |

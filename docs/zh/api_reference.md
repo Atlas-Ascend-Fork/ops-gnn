@@ -3696,6 +3696,54 @@ NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate
 
 ## 三、测试指南
 
+### neighbor_sampler — PyG 邻居采样
+
+```python
+def neighbor_sampler(
+    rowptr: Tensor,
+    col: Tensor,
+    seed: Tensor,
+    num_neighbors: Sequence[int],
+    node_time: Optional[Tensor] = None,
+    edge_time: Optional[Tensor] = None,
+    seed_time: Optional[Tensor] = None,
+    edge_weight: Optional[Tensor] = None,
+    csc: bool = False,
+    replace: bool = False,
+    directed: bool = True,
+    disjoint: bool = False,
+    temporal_strategy: str = "uniform",
+    return_edge_id: bool = True,
+    rng_seed: Optional[int] = None,
+    random_seed: Optional[int] = None,
+) -> Tuple[Tensor, Tensor, Tensor, Optional[Tensor], List[int], List[int]]:
+```
+
+对齐 PyG `torch.ops.pyg.neighbor_sample`（`torch_geometric.sampler.NeighborSampler` 的底层原语），在 Ascend A2/A3（arch22 / `dav-2201`）上执行同构图多跳邻居采样，并直接输出采样后的本地子图与全局节点/边映射。`neighbor_sample` 是同实现的别名。
+
+- `rowptr` / `col`：同一 NPU 上的一维 int32/int64 CSR（`csc=True` 时为 CSC 的 `colptr`/`row`）图；`rowptr` 长度 `N+1`，非降、首元素非负、末元素等于 `col.numel()`，列值在 `[0, N)`。`seed` 为同 dtype/device 的一维种子节点，须在 `[0, N)`。
+- `num_neighbors`：每跳 fanout 列表（也可传单个 int），每项为 `-1`（保留全部邻居）或非负整数；`replace=True` 时允许重复选边，否则无放回采样。`csc=True` 仅交换输出端点的语义方向，不改变输入邻接表的解释。
+- `edge_weight`：可选一维非负浮点边权重（float16/float32/float64），按权重比例采样；与时间采样互斥。FP64 权重先在 double 精度下按行最大值归一化再转 FP32，避免极小正权重下溢；内核按行最大值缩放避免大权重求和溢出。无放回且 `count < population` 时严格返回 `count` 条不重复边（对齐 pyg-lib）：正权重耗尽后由剩余零权重边补足；有放回时零权重边不会被采中。
+- 时间采样：`node_time`（长度 `N`）或 `edge_time`（长度 `E`）二选一，要求 `disjoint=True` 且每个邻接表按时间升序；`seed_time` 可覆盖种子时间，省略时使用 `node_time[seed]`。`edge_time` 必须提供 `seed_time`；`temporal_strategy` 为 `uniform` 或 `last`。时间采样暂不支持 `edge_weight`。
+- `directed=False`（无向诱导子图）不支持，会显式报错。
+- `disjoint=True` 时每个种子生成独立子图，`node` 输出形状 `[M, 2]`，每行为 `(batch_id, original_node_id)`；否则 `node` 为一维全局节点列表，种子在前，其余新节点按首次出现顺序追加。
+- 返回 `(row, col, node, edge_id, num_sampled_nodes, num_sampled_edges)`：`row`/`col` 为采样边的本地端点（默认 `row` 为中心节点、`col` 为邻居；`csc=True` 时交换），`edge_id` 为原 `col` 数组中的边号（`return_edge_id=False` 时为 `None`），最后两项为各跳采样节点数和边数的 Python 列表，首项节点数等于 `seed.numel()`。所有索引张量与输入索引同 dtype/device。
+- 随机序列由 `rng_seed`（或别名 `random_seed`，`[0, 2**32)`）确定，未提供时从 PyTorch CPU 随机源取种子。内核使用当前 NPU stream，并在读取各跳计数、裁剪精确输出长度时同步一次；输入校验包含少量设备标量读取。仅提供 `arch22` 原生内核（`csrc/npu/neighbor_sampler/`）。
+
+```python
+import torch
+import ops_gnn
+
+rowptr = torch.tensor([0, 2, 3, 3], dtype=torch.long, device="npu")
+col = torch.tensor([1, 2, 0, 0], dtype=torch.long, device="npu")
+seed = torch.tensor([0], dtype=torch.long, device="npu")
+row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \
+    ops_gnn.neighbor_sampler(rowptr, col, seed, [-1], rng_seed=1)
+# node -> [0, 1, 2], row -> [0, 0], col_out -> [1, 2], edge_id -> [0, 1]
+```
+
+测试位于 `test/neighbor_sampler/arch22/`：`golden.py` 提供 Python 参考实现与语义不变量检查，`test_neighbor_sampler.py` 覆盖 int32/int64、多跳、无放回/有放回、`csc`、`disjoint`、权重（含零权重补足、FP64 极小正权重与有限大权重）、节点/边时间采样、边界与非法输入，`benchmark_neighbor_sampler.py` 提供延迟基准。
+
 ### 运行测试
 
 ```sh

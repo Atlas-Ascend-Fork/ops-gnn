@@ -70,6 +70,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .coo_row_wise_sampling import coo_row_wise_sampling
     from .coo_row_wise_per_etype_sampling import coo_row_wise_per_etype_sampling
     from .csr_row_wise_sampling_uniform_fused import csr_row_wise_sampling_uniform_fused
+    from .neighbor_sampler import neighbor_sampler, neighbor_sample
     from .fps import fps
     from .gather_csr import gather_csr
     from .csr_get_row_nnz import csr_get_row_nnz
@@ -137,6 +138,8 @@ if _pybind.npu_arch == 'dav-2201':
         'coo_row_wise_sampling',
         'coo_row_wise_per_etype_sampling',
         'csr_row_wise_sampling_uniform_fused',
+        'neighbor_sampler',
+        'neighbor_sample',
         'fps',
         'gather_csr',
         'csr_get_row_nnz',

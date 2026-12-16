@@ -47,6 +47,7 @@
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
 #include "csr_row_wise_per_etype_sampling_uniform/op_host/csr_row_wise_per_etype_sampling_uniform.h"
 #include "csr_row_wise_sampling_uniform_fused/op_host/csr_row_wise_sampling_uniform_fused.h"
+#include "neighbor_sampler/op_host/neighbor_sampler.h"
 #include "csr_transpose/op_host/csr_transpose.h"
 #include "csrmm/op_host/csrmm.h"
 #include "csr_slice_rows/op_host/csr_slice_rows.h"
@@ -437,6 +438,51 @@ void BindArch22Sampling(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+void BindNeighborSampler(py::module_& m)
+{
+    m.def("neighbor_sampler",
+          [](const torch::Tensor& rowptr, const torch::Tensor& col, const torch::Tensor& seed,
+             const std::vector<int64_t>& num_neighbors,
+             const std::optional<torch::Tensor>& node_time,
+             const std::optional<torch::Tensor>& edge_time,
+             const std::optional<torch::Tensor>& seed_time,
+             const std::optional<torch::Tensor>& edge_weight,
+             bool csc, bool replace, bool directed, bool disjoint,
+             const std::string& temporal_strategy, bool return_edge_id, int64_t rng_seed) {
+              opsgnn::NeighborSamplerOptions options;
+              options.num_neighbors = num_neighbors;
+              options.node_time = node_time;
+              options.edge_time = edge_time;
+              options.seed_time = seed_time;
+              options.edge_weight = edge_weight;
+              options.csc = csc;
+              options.replace = replace;
+              options.directed = directed;
+              options.disjoint = disjoint;
+              options.temporal_strategy = temporal_strategy;
+              options.return_edge_id = return_edge_id;
+              options.rng_seed = rng_seed;
+              auto result = opsgnn::NeighborSampler(rowptr, col, seed, options);
+              py::object edge = std::get<3>(result).has_value()
+                  ? py::cast(*std::get<3>(result)) : py::none();
+              py::list node_counts;
+              for (int64_t value : std::get<4>(result)) node_counts.append(value);
+              py::list edge_counts;
+              for (int64_t value : std::get<5>(result)) edge_counts.append(value);
+              return py::make_tuple(std::get<0>(result), std::get<1>(result),
+                                    std::get<2>(result), edge,
+                                    node_counts, edge_counts);
+          },
+          py::arg("rowptr"), py::arg("col"), py::arg("seed"),
+          py::arg("num_neighbors"), py::arg("node_time") = py::none(),
+          py::arg("edge_time") = py::none(), py::arg("seed_time") = py::none(),
+          py::arg("edge_weight") = py::none(), py::arg("csc") = false,
+          py::arg("replace") = false, py::arg("directed") = true,
+          py::arg("disjoint") = false, py::arg("temporal_strategy") = "uniform",
+          py::arg("return_edge_id") = true, py::arg("rng_seed") = 0,
+          "Multi-hop homogeneous neighbor sampling on Ascend NPU");
+}
+
 void BindArch22SpmmFamily(py::module_& m)
 {
     m.def("sddmm_csr", &opsgnn::SddmmCsrForward, py::arg("indptr"), py::arg("indices"),
@@ -657,6 +703,7 @@ void BindArch22(py::module_& m)
     m.def("index_select_scalar", &opsgnn::index_select_scalar, py::arg("src"), py::arg("index"),
           "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
     BindArch22Sampling(m);
+    BindNeighborSampler(m);
     BindArch22SpmmFamily(m);
     BindSpmmCsrHetero(m);
     BindSamplingFamily(m);
