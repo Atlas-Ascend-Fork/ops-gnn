@@ -122,6 +122,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .spmm_coo import spmm_coo
     from .spmm_csr_hetero import spmm_csr_hetero, spmm_csr_hetero_list
     from .coo_has_duplicate import coo_has_duplicate
+    from .coo_is_nonzero import coo_is_nonzero
     from .spadd import spadd
     from .spspmm import spspmm
     from .nearest import nearest
@@ -172,6 +173,7 @@ if _pybind.npu_arch == 'dav-2201':
         'segment_mm_backward_b',
         'sddmm_csr',
         'coo_has_duplicate',
+        'coo_is_nonzero',
         'csrmm',
         'sddmm_coo',
         'disjoint_union_coo',

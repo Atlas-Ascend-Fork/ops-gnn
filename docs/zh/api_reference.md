@@ -1352,6 +1352,69 @@ indptr, indices, data = ops_gnn.coo_to_csr(row, col, 4)
 
 ---
 
+### coo_is_nonzero — COO 边存在性判断
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Atlas A3系列产品</term>：支持
+- <term>Atlas A2系列产品</term>：支持
+
+**函数签名：**
+
+```python
+def coo_is_nonzero(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+) -> Tensor:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| row | Tensor | 输入 | 1-D NPU int32/int64 COO 源节点 id，长度 E |
+| col | Tensor | 输入 | 1-D NPU int32/int64 COO 目标节点 id，长度 E，dtype/device 与 `row` 一致 |
+| rows | Tensor | 输入 | 1-D NPU 查询源节点 id，dtype/device 与 `row` 一致 |
+| cols | Tensor | 输入 | 1-D NPU 查询目标节点 id，dtype/device 与 `row` 一致 |
+
+**返回值说明：**
+
+返回 1-D NPU 张量，形状为 `[max(rows.numel(), cols.numel())]`，dtype 与 `row` 一致。存在匹配边的位置为 `1`，不存在为 `0`。
+
+**功能说明：**
+
+语义对齐 DGL `aten::COOIsNonZero` 的底层逐对原语：按 COO 存储顺序扫描，任意一条匹配 `(row, col)` 的边即置 `1`，否则置 `0`。供 COO-only 图的 `g.has_edges_between` 使用。
+
+**注意事项：**
+
+- **前置条件：** `row`/`col` 必须是合法节点 id（`0 <= row < num_rows`、`0 <= col < num_cols`）。本算子不携带图行列数，因此不做越界校验；越界 id 会按未命中返回 `0`，而不是像 DGL CPU 版那样报 `Invalid row/col index`。DGL 的 `has_edges_between` 在 Python 层先用 `has_nodes` 预检并抛 `DGLError`，接入层必须保留该预检。
+- `rows`/`cols` 长度必须相同，或其中一侧长度为 1 进行广播；两侧必须同时为空或同时非空。
+- `row`/`col` 的边数不超过 `INT32_MAX`；查询数不超过 `INT32_MAX`。
+- 在 A2/A3 上异步执行于当前 PyTorch NPU stream；如需在 Host 读取结果，请先 `torch.npu.synchronize()`。
+- Host 按 `blocks = min(ceil(查询数 × 边数 / 262144), 查询数)` 选择并行度：
+  每个 block 至少负责 1 个查询，因此查询数很少时按查询数封顶，单核比较次数可能超过
+  256K（例如 Q=10、E=1e6 时约 1M 次）。
+- 当前实现为线性扫描，复杂度为 `O(E × 查询数)`。
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 1, 2, 0, 1], device='npu')
+col = torch.tensor([1, 2, 0, 2, 0], device='npu')
+rows = torch.tensor([0, 0], device='npu')
+cols = torch.tensor([0, 1], device='npu')
+flags = ops_gnn.coo_is_nonzero(row, col, rows, cols)
+# tensor([0, 1], device='npu:0')
+```
+
+---
+
 ### index_sort — 稳定索引排序
 
 **产品支持情况：**

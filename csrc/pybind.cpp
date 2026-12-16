@@ -42,6 +42,7 @@
 #include "coo_get_data/op_host/coo_get_data.h"
 #include "coo_get_data_and_indices/op_host/coo_get_data_and_indices.h"
 #include "coo_has_duplicate/op_host/coo_has_duplicate.h"
+#include "coo_is_nonzero/op_host/coo_is_nonzero.h"
 #include "csr_row_wise_sampling/op_host/csr_row_wise_sampling.h"
 #include "csr_row_wise_sampling_biased/op_host/csr_row_wise_sampling_biased.h"
 #include "csr_row_wise_topk/op_host/csr_row_wise_topk.h"
@@ -601,6 +602,14 @@ void BindCooGetDataAndIndices(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// COO edge-presence check (backs g.has_edges_between on NPU).
+void BindCooIsNonzero(py::module_& m)
+{
+    m.def("coo_is_nonzero", &opsgnn::coo_is_nonzero, py::arg("row"), py::arg("col"),
+          py::arg("rows"), py::arg("cols"),
+          "Return 1 for each COO (row, col) query that exists, 0 otherwise on NPU");
+}
+
 void BindCsrOps(py::module_& m)
 {
     m.def("gather_csr", &opsgnn::gather_csr, py::arg("src"), py::arg("indptr"),
@@ -711,6 +720,7 @@ void BindArch22(py::module_& m)
     RegisterSpspmm(m);
     BindCooGetData(m);
     BindCooGetDataAndIndices(m);
+    BindCooIsNonzero(m);
     RegisterFps(m);
 }
 

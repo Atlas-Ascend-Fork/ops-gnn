@@ -1436,6 +1436,70 @@ indptr, indices, data = ops_gnn.coo_to_csr(row, col, 4)
 
 ---
 
+### coo_is_nonzero — COO Edge Presence Check
+
+**Supported products:**
+
+- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Atlas A3 products</term>: Supported
+- <term>Atlas A2 products</term>: Supported
+
+**Function signature:**
+
+```python
+def coo_is_nonzero(
+    row: Tensor,
+    col: Tensor,
+    rows: Tensor,
+    cols: Tensor,
+) -> Tensor:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| row | Tensor | Input | 1-D NPU int32/int64 COO source-node ids of length E |
+| col | Tensor | Input | 1-D NPU int32/int64 COO destination-node ids of length E, same dtype/device as `row` |
+| rows | Tensor | Input | 1-D NPU query source ids, same dtype/device as `row` |
+| cols | Tensor | Input | 1-D NPU query destination ids, same dtype/device as `row` |
+
+**Returns:**
+
+A 1-D NPU tensor of shape `[max(rows.numel(), cols.numel())]` with the same dtype as `row`: `1` where the edge exists, `0` otherwise.
+
+**Description:**
+
+Matches the low-level per-pair primitive of DGL `aten::COOIsNonZero`: the COO list is scanned in storage order and any matching `(row, col)` edge sets the flag to `1`, otherwise `0`. Backs `g.has_edges_between` on COO-only graphs.
+
+**Notes:**
+
+- **Precondition:** `row`/`col` must be valid node ids (`0 <= row < num_rows`, `0 <= col < num_cols`). This operator carries no matrix extents, so it does not range-check the ids; an out-of-range id returns `0` as a miss instead of raising `Invalid row/col index` like the DGL CPU version. DGL's `has_edges_between` pre-checks with `has_nodes` and raises `DGLError` in Python, and the integration layer must keep that pre-check.
+- `rows`/`cols` must have equal lengths, or one side has length 1 and broadcasts; both sides must be empty together or non-empty together.
+- The COO edge count and the query count must not exceed `INT32_MAX`.
+- On A2/A3 the launch is asynchronous on the current PyTorch NPU stream; synchronize with `torch.npu.synchronize()` before reading results on the host.
+- The host picks `blocks = min(ceil(queries × edges / 262144), queries)`: every
+  block needs at least one query, so with very few queries the block count is
+  capped by the query count and per-core comparisons can exceed 256K (for
+  example about 1M for Q=10, E=1e6).
+- The current implementation is a linear scan with `O(E × queries)` complexity.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+row = torch.tensor([0, 1, 2, 0, 1], device='npu')
+col = torch.tensor([1, 2, 0, 2, 0], device='npu')
+rows = torch.tensor([0, 0], device='npu')
+cols = torch.tensor([0, 1], device='npu')
+flags = ops_gnn.coo_is_nonzero(row, col, rows, cols)
+# tensor([0, 1], device='npu:0')
+```
+
+---
+
 ### index_sort — Stable Index Sort
 
 **Product support:**
