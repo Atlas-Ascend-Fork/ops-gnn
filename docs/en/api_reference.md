@@ -2360,6 +2360,45 @@ count follows `index`, matching `torch_scatter` 2.1.2. `mul`/`min`/`max` remain
 forward-only and raise `NotImplementedError` from `backward`. A supplied `out`
 is written in place and does not participate in autograd.
 
+#### PyG integration
+
+`torch_geometric.utils.scatter` orders its positional arguments as
+`(src, index, dim, dim_size, reduce)`, while this API follows `torch_scatter`
+and places `out` before `dim_size`. Assigning `ops_gnn.scatter` directly to
+`torch_geometric.nn.aggr.base.scatter` therefore binds `dim_size` to `out` and
+raises `TypeError: out must be a tensor or None`. Wrap it instead:
+
+```python
+import ops_gnn
+import torch_geometric.nn.aggr.base as aggr_base
+
+def pyg_scatter(src, index, dim=0, dim_size=None, reduce="sum"):
+    return ops_gnn.scatter(src, index, dim=dim, dim_size=dim_size,
+                           reduce=reduce)
+
+aggr_base.scatter = pyg_scatter   # MessagePassing aggregation
+```
+
+PyG also binds `softmax`/`scatter` at module scope, so replace the name in the
+module that calls it. For `GATConv`, patch `gat_conv.softmax` and keep the
+`index` and `ptr` paths separate:
+
+```python
+import torch_geometric.nn.conv.gat_conv as gat_conv
+
+def pyg_softmax(src, index, ptr=None, num_nodes=None):
+    if ptr is not None:
+        return ops_gnn.edge_softmax(src, ptr)
+    return ops_gnn.scatter_softmax(src, index, dim=0, dim_size=num_nodes)
+
+gat_conv.softmax = pyg_softmax
+```
+
+The wrappers keep autograd for `sum`/`add`/`mean`; `mul`/`min`/`max` stay
+forward-only. With `torch_scatter` installed, PyG's own `segment` path still
+calls `torch_scatter.segment_csr`, so patch `softmax` before the first forward
+when the `ptr` path is used on NPU.
+
 #### Example
 
 ```python

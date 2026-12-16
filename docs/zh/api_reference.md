@@ -2165,6 +2165,44 @@ Tensor、无序或重复索引以及高冲突索引。
 `torch_scatter` 2.1.2 一致；`mul`/`min`/`max` 只提供前向，调用 `backward`
 会抛出 `NotImplementedError`。传入 `out` 时为原地写入，不参与自动求导。
 
+#### PyG 适配
+
+`torch_geometric.utils.scatter` 的位置参数顺序为
+`(src, index, dim, dim_size, reduce)`，而本接口对齐 `torch_scatter`，`out`
+位于 `dim_size` 之前。直接把 `ops_gnn.scatter` 赋给
+`torch_geometric.nn.aggr.base.scatter` 时，第 4 个位置参数会绑定到 `out`，
+运行时报 `TypeError: out must be a tensor or None`。需要包一层：
+
+```python
+import ops_gnn
+import torch_geometric.nn.aggr.base as aggr_base
+
+def pyg_scatter(src, index, dim=0, dim_size=None, reduce="sum"):
+    return ops_gnn.scatter(src, index, dim=dim, dim_size=dim_size,
+                           reduce=reduce)
+
+aggr_base.scatter = pyg_scatter   # MessagePassing 聚合
+```
+
+PyG 在模块导入时就绑定了 `softmax`/`scatter` 的名字，替换时要改实际调用模块。
+以 `GATConv` 为例，替换 `gat_conv.softmax`，并区分 `index` 与 `ptr` 两条路径：
+
+```python
+import torch_geometric.nn.conv.gat_conv as gat_conv
+
+def pyg_softmax(src, index, ptr=None, num_nodes=None):
+    if ptr is not None:
+        return ops_gnn.edge_softmax(src, ptr)
+    return ops_gnn.scatter_softmax(src, index, dim=0, dim_size=num_nodes)
+
+gat_conv.softmax = pyg_softmax
+```
+
+经包装后 `sum`/`add`/`mean` 仍保留自动求导，`mul`/`min`/`max` 仍仅前向。
+环境安装 `torch_scatter` 时，PyG 的 `segment` 路径仍会调用
+`torch_scatter.segment_csr`；在 NPU 上使用 `ptr` 路径时需在首次前向前完成
+`softmax` 替换。
+
 #### 示例
 
 ```python
