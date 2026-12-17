@@ -8,11 +8,10 @@
 
 """torch_sparse utility operators on Ascend NPU.
 
-``import ops_gnn`` is the single activation step: it loads the shared
-``ops_gnn._pybind`` extension which registers NPU (PrivateUse1) implementations for
-
-* ``torch.ops.torch_sparse.non_diag_mask``
-* ``torch.ops.torch_sparse.random_walk``
+``import ops_gnn`` is the single activation step. The shared ``ops_gnn._pybind``
+extension registers native kernels for ``non_diag_mask`` on both Ascend A2/A3
+(arch22) and Ascend 950 (arch35). On Ascend 950 it also registers
+``torch.ops.torch_sparse.random_walk``; the random walk kernels remain 950-only.
 
 The import also installs NPU-only SparseTensor diagonal adapters and index
 conversions. The adapters maintain sorted COO and consistent CSR storage while
@@ -45,8 +44,13 @@ from ops_gnn import _pybind as _C  # registers the TORCH_LIBRARY blocks
 from .ind2ptr import _ind2ptr_npu
 from .ptr2ind import _ptr2ind_npu
 
-if _C.npu_arch != "dav-3510":
-    raise ImportError("torch_sparse utility operators require an Ascend 950 (dav-3510) build")
+_SUPPORTED_ARCHS = ("dav-2201", "dav-3510")
+if _C.npu_arch not in _SUPPORTED_ARCHS:
+    raise ImportError(
+        "torch_sparse utility operators require an Ascend A2/A3 (dav-2201) "
+        "or Ascend 950 (dav-3510) build")
+
+_ARCH35 = _C.npu_arch == "dav-3510"
 
 # importlib.reload() reuses this module dictionary. Keep the Library handle and
 # installed wrapper identities here so registration and wrapping stay
@@ -56,24 +60,36 @@ if "_frontend_state" not in globals():
 
 
 # The native binding already exposes this signature, including the public M/N
-# keyword names. Export it directly instead of adding a forwarding layer.
+# keyword names; both architectures use their own kernel.
 non_diag_mask = _C.non_diag_mask
 
 
-def torch_sparse_random_walk(rowptr, col, start, walk_length):
-    """NPU uniform random walk with the kernel-internal Philox RNG."""
-    return _C.torch_sparse_random_walk(rowptr, col, start, walk_length)
+if _ARCH35:
+    def torch_sparse_random_walk(rowptr, col, start, walk_length):
+        """NPU uniform random walk with the kernel-internal Philox RNG."""
+        return _C.torch_sparse_random_walk(rowptr, col, start, walk_length)
 
+    def torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand):
+        """NPU random walk consuming a caller supplied [S, L] float32 rand tensor.
 
-def torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand):
-    """NPU random walk consuming a caller supplied [S, L] float32 rand tensor.
+        A shared rand tensor verifies task-book walk semantics independently of the
+        backend RNG. Isolated nodes write -1; float32 rounding is clamped so a
+        selected neighbor cannot cross into the next CSR row. Public CPU/NPU RNG
+        streams are not aligned by this helper.
+        """
+        return _C.torch_sparse_random_walk_with_rand(
+            rowptr, col, start, walk_length, rand)
+else:
+    def torch_sparse_random_walk(rowptr, col, start, walk_length):
+        """950-only kernel; rejected on A2/A3."""
+        raise RuntimeError(
+            "torch_sparse_random_walk requires an Ascend 950 (arch35) build")
 
-    A shared rand tensor verifies task-book walk semantics independently of the
-    backend RNG. Isolated nodes write -1; float32 rounding is clamped so a
-    selected neighbor cannot cross into the next CSR row. Public CPU/NPU RNG
-    streams are not aligned by this helper.
-    """
-    return _C.torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand)
+    def torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand):
+        """950-only kernel; rejected on A2/A3."""
+        raise RuntimeError(
+            "torch_sparse_random_walk_with_rand requires an Ascend 950 "
+            "(arch35) build")
 
 
 def is_available() -> bool:
@@ -165,8 +181,11 @@ def _install_torch_sparse_frontends() -> None:
     # Existing explicit NPU implementations are not replaced.
     if "conversion_library" not in _frontend_state:
         library = torch.library.Library("torch_sparse", "IMPL", "PrivateUse1")
-        for name, implementation in (("ind2ptr", _ind2ptr_npu),
-                                     ("ptr2ind", _ptr2ind_npu)):
+        implementations = [("ind2ptr", _ind2ptr_npu),
+                           ("ptr2ind", _ptr2ind_npu)]
+        if not _ARCH35:
+            implementations.append(("non_diag_mask", non_diag_mask))
+        for name, implementation in implementations:
             if not _C.has_private_use1_kernel("torch_sparse::" + name):
                 library.impl(name, implementation)
         _frontend_state["conversion_library"] = library

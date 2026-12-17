@@ -12,29 +12,4 @@
 
 #pragma once
 
-#include <acl/acl.h>
-#include <cstdint>
-
-namespace opsgnn {
-
-struct NonDiagMaskLaunchParams {
-    const int64_t *row;
-    const int64_t *col;
-    uint8_t *mask;
-    uint64_t edgeCount;   // row.numel()
-    uint64_t numDiag;     // clamped diagonal length appended after the edges
-    int64_t diagOffset;   // k
-    int64_t rowCount;     // M
-    int64_t columnCount;  // N
-    uint32_t availableCores;
-    aclrtStream stream;
-};
-
-// Validates COO bounds and computes (col[i] - row[i] != k) without signed overflow.
-// Invalid contents raise an asynchronous device error at stream synchronization.
-// Writes every
-// position of the E + num_diag output, so the caller can allocate the output
-// with torch::empty (no pre-zeroing kernel needed).
-void LaunchNonDiagMaskKernel(const NonDiagMaskLaunchParams &params);
-
-} // namespace opsgnn
+#include "non_diag_mask/op_kernel/common/non_diag_mask_launch.h"

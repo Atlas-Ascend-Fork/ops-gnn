@@ -3933,6 +3933,8 @@ values = ops_gnn.segment_coo(src, index, dim_size=4, reduce="sum")
 
 ## torch_sparse 工具接口
 
+Ascend A2/A3（arch22）与 Ascend 950（arch35）均支持 `non_diag_mask` 以及 `SparseTensor.set_diag/fill_diag` 的 NPU 前端适配；A2/A3 的 `non_diag_mask` 使用 arch22 原生内核，语义与下文一致。`torch_sparse_random_walk*` 仍仅在 950 上提供原生内核，A2/A3 调用会抛出 `RuntimeError`。
+
 ### non_diag_mask
 
 ```text
@@ -3972,7 +3974,7 @@ torch_sparse_random_walk_with_rand(rowptr, col, start, walk_length, rand) -> Ten
 
 - Host 校验 dtype、维度、设备、尺寸和输出长度溢出；内核融合内容范围检查，输出与连续副本始终留在 NPU。
 - 内核提交到调用者当前 NPU stream。元信息错误立即抛出；设备内容错误通过设备异常在同步点暴露。负例应在独立进程中运行并显式同步，不能将异常后的设备上下文继续用作后续计时环境。
-- 内核分别位于 `csrc/npu/non_diag_mask` 和 `csrc/npu/torch_sparse_random_walk`，避免与已有 random_walk 内核和构建对象重名。
+- 内核分别位于 `csrc/npu/non_diag_mask` 和 `csrc/npu/torch_sparse_random_walk`，避免与已有 random_walk 内核和构建对象重名。`non_diag_mask` 内核同时提供 `arch22` 与 `arch35` 实现，共用 host 端校验与参数接口。
 - 公开 Host/Kernel C++ 接口统一处于 `opsgnn`；工具类游走参数命名为 `TorchSparseRandomWalkLaunchParams`，与原 node2vec 算子的参数类型区分。Dispatcher 命名空间与 C++ 命名空间分别维护。
 - 兼容前端位于 `python/ops_gnn/torch_sparse_utils.py`。dispatcher 注册保留 `torch_sparse` 和辅助 `ops_gnn` 接口，不提供 CPU 计算回退。
 - 内核不申请算法 workspace；随机输入、输出、连续副本及 SparseTensor 前端临时张量仍占用内存，不能据此称全调用零额外内存。

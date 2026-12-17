@@ -33,6 +33,7 @@
 #include "csr_get_data_and_indices/op_host/csr_get_data_and_indices.h"
 #include "csr_get_row_data/op_host/csr_get_row_data.h"
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
+#include "non_diag_mask/op_host/non_diag_mask.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -84,7 +85,6 @@
 #include "spspmm/op_host/spspmm.h"
 #include "spmm/op_host/spmm.h"
 #include "torch_sparse_spmm/op_host/torch_sparse_spmm.h"
-#include "non_diag_mask/op_host/non_diag_mask.h"
 #include "torch_sparse_random_walk/op_host/torch_sparse_random_walk.h"
 #include "knn/op_host/knn.h"
 #endif
@@ -196,11 +196,15 @@ void RegisterFps(py::module_& m)
           "Generate torch_cluster CPU-compatible random FPS starts");
 }
 
-#ifndef OPSGNN_DAV_2201
-void RegisterTorchSparseCompat(py::module_& module)
+void RegisterNonDiagMaskCompat(py::module_& module)
 {
     module.def("non_diag_mask", &opsgnn::non_diag_mask_npu,
                py::arg("row"), py::arg("col"), py::arg("M"), py::arg("N"), py::arg("k"));
+}
+
+#ifndef OPSGNN_DAV_2201
+void RegisterTorchSparseCompat(py::module_& module)
+{
     module.def("torch_sparse_random_walk", &opsgnn::torch_sparse_random_walk_npu,
                py::arg("rowptr"), py::arg("col"), py::arg("start"), py::arg("walk_length"));
     module.def("torch_sparse_random_walk_with_rand", &opsgnn::torch_sparse_random_walk_with_rand_npu,
@@ -877,6 +881,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
 #ifdef OPSGNN_WITH_EXPERIMENTAL
     m.def_submodule("experimental");
 #endif
+    RegisterNonDiagMaskCompat(m);
 #ifdef OPSGNN_DAV_2201
     BindCsrTranspose(m);
     BindArch22(m);

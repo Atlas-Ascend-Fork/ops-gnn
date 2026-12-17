@@ -731,15 +731,16 @@ col = torch.tensor([0, 1, 1], dtype=torch.int64, device="npu")
 mask = ops_gnn.non_diag_mask(row, col, 2, 2, 0)
 ```
 
-没有独立的 `_C.so` 或额外构建脚本。工具算子的随机游走合同与 `ops_gnn.random_walk` 的 node2vec/p/q 接口分别维护；后者的现有接口不变。950 以外架构不提供本模块的内核。
+没有独立的 `_C.so` 或额外构建脚本。工具算子的随机游走合同与 `ops_gnn.random_walk` 的 node2vec/p/q 接口分别维护；后者的现有接口不变。950 以外架构不提供本模块的游走内核；在 Ascend A2/A3 上，`import ops_gnn` 同样会安装 `set_diag`/`fill_diag` 前端，并启用 arch22 的 `non_diag_mask` 内核，`torch_sparse_random_walk*` 仍仅支持 950。
 
 
 ### 测试
 
-`test/torch_sparse_utils/arch35/` 仅保留功能、精度测试 `test_torch_sparse_utils.py`、`test_functional.py` 和独立 CPU 参考 `golden.py`。用例覆盖关键精度、元数据拦截、死端、共享随机数游走、原生 RNG 重复性、替换值合同、公开关键字参数、空起点、孤立图、CSR 转换和空稀疏输入；依赖 PyTorch、torch_npu 和仓内扩展，不要求第三方 torch_sparse 包。通过 `NPU_DEVICE_ID` 选择设备。
+`test/torch_sparse_utils/arch35/` 仅保留功能、精度测试 `test_torch_sparse_utils.py`、`test_functional.py` 和独立 CPU 参考 `golden.py`。用例覆盖关键精度、元数据拦截、死端、共享随机数游走、原生 RNG 重复性、替换值合同、公开关键字参数、空起点、孤立图、CSR 转换和空稀疏输入。`test/torch_sparse_utils/arch22/` 覆盖 A2/A3 的掩码、对角插入、CSR 转换以及可选的 `torch_sparse` 前端合同；未安装 `torch_sparse` 时前端与 PyG 层用例跳过。测试依赖 PyTorch、torch_npu 和仓内扩展，通过 `NPU_DEVICE_ID` 选择设备。
 
 ```bash
 NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch35 -q
+NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch22 -q
 ```
 
 性能看护由后续流水线执行，产品测试目录不包含性能脚本。任务书完整性能矩阵及既有逐例记录保留在独立验收材料中。

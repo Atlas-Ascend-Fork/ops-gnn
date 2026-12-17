@@ -20,7 +20,7 @@
 #include <torch_npu/csrc/core/npu/NPUStream.h>
 
 #include "common/torch_sparse_shared_checks.h"
-#include "non_diag_mask/op_kernel/arch35/non_diag_mask_kernel.h"
+#include "non_diag_mask/op_kernel/common/non_diag_mask_launch.h"
 
 namespace opsgnn {
 

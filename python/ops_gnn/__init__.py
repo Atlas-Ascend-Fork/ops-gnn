@@ -87,6 +87,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .ind2ptr import ind2ptr
     from .index_select import index_select, index_select_scalar
     from .ptr2ind import ptr2ind
+    from .torch_sparse_utils import non_diag_mask
     from .sort_edge_index import sort_edge_index
     from .scatter import (
         native_available, scatter, scatter_sum, scatter_add, scatter_mul,
@@ -194,6 +195,7 @@ if _pybind.npu_arch == 'dav-2201':
         'scatter_std',
         'edge_softmax',
         'edge_softmax_backward',
+        'non_diag_mask',
         'segment_coo', 'segment_sum_coo', 'segment_add_coo',
         'segment_mean_coo', 'segment_min_coo', 'segment_max_coo',
         'Tensor',

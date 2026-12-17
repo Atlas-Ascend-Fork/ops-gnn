@@ -4362,6 +4362,8 @@ byte-mean zero-divisor conventions. This A2 change does not alter that backend.
 
 ## torch_sparse utility interfaces
 
+Ascend A2/A3 (arch22) and Ascend 950 (arch35) both support `non_diag_mask` and the NPU frontend adapters for `SparseTensor.set_diag/fill_diag`. On A2/A3 `non_diag_mask` runs a native arch22 kernel with the same semantics described below. `torch_sparse_random_walk*` still requires the 950 kernel and raises `RuntimeError` on A2/A3.
+
 ### non_diag_mask
 
 ```text
@@ -4401,7 +4403,7 @@ Equal seeds do not imply equal random sequences across backends. Single-neighbor
 
 - Host code validates dtype, dimensions, devices, sizes and output-length overflow. Kernels incorporate content bounds checks. Outputs and contiguous copies stay on the NPU.
 - Kernels use the caller's current NPU stream. Metadata errors are immediate; device content errors surface at synchronization. Run negative cases in separate processes with explicit synchronization and do not reuse their device context for timing.
-- Kernels reside in `csrc/npu/non_diag_mask` and `csrc/npu/torch_sparse_random_walk`, avoiding collisions with the existing random_walk implementation and build objects.
+- Kernels reside in `csrc/npu/non_diag_mask` and `csrc/npu/torch_sparse_random_walk`, avoiding collisions with the existing random_walk implementation and build objects. The `non_diag_mask` kernels live in `csrc/npu/non_diag_mask/op_kernel/arch22` and `arch35`; the shared host entry validates index ranges synchronously.
 - Public Host/Kernel C++ interfaces use `opsgnn`. The utility walk parameters are named `TorchSparseRandomWalkLaunchParams`, distinct from the existing node2vec operator's parameter type. Dispatcher namespaces remain independent of C++ namespaces.
 - The compatibility frontend resides in `python/ops_gnn/torch_sparse_utils.py`. Dispatcher registration retains the `torch_sparse` and auxiliary `ops_gnn` interfaces without CPU compute fallback.
 - Kernels allocate no algorithm workspace. Random inputs, outputs, contiguous copies and SparseTensor frontend temporaries still consume memory; the complete call is not a zero-extra-memory operation.

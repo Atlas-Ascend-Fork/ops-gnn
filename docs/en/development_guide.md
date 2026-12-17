@@ -768,15 +768,16 @@ col = torch.tensor([0, 1, 1], dtype=torch.int64, device="npu")
 mask = ops_gnn.non_diag_mask(row, col, 2, 2, 0)
 ```
 
-There is no separate `_C.so` or standalone build script. The utility operator maintains a separate random-walk contract from the existing `ops_gnn.random_walk` node2vec/p/q interface, which remains unchanged. These kernels are unavailable on other architectures.
+There is no separate `_C.so` or standalone build script. The utility operator maintains a separate random-walk contract from the existing `ops_gnn.random_walk` node2vec/p/q interface, which remains unchanged. These kernels are unavailable on other architectures; on Ascend A2/A3 `import ops_gnn` also installs the `set_diag`/`fill_diag` frontend and enables the arch22 `non_diag_mask` kernel, while `torch_sparse_random_walk*` remains 950-only.
 
 
 ### Tests
 
-`test/torch_sparse_utils/arch35/` contains only functional and accuracy tests in `test_torch_sparse_utils.py`, `test_functional.py`, and independent CPU `golden.py`. Coverage includes exact values, metadata errors, dead ends, shared-random walks, native RNG reproducibility, replacement-value contracts, public keyword arguments, empty starts, isolated graphs, CSR conversions, and empty sparse inputs. Tests require PyTorch, torch_npu and this repository's extension, without requiring the third-party torch_sparse package. Set `NPU_DEVICE_ID` to choose the device.
+`test/torch_sparse_utils/arch35/` contains only functional and accuracy tests in `test_torch_sparse_utils.py`, `test_functional.py`, and independent CPU `golden.py`. Coverage includes exact values, metadata errors, dead ends, shared-random walks, native RNG reproducibility, replacement-value contracts, public keyword arguments, empty starts, isolated graphs, CSR conversions, and empty sparse inputs. `test/torch_sparse_utils/arch22/` covers the A2/A3 mask, diagonal insertion, CSR conversions and optional `torch_sparse` frontend contracts; frontend and PyG layer cases skip when `torch_sparse` is not installed. Tests require PyTorch, torch_npu and this repository's extension. Set `NPU_DEVICE_ID` to choose the device.
 
 ```bash
 NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch35 -q
+NPU_DEVICE_ID=0 python -m pytest test/torch_sparse_utils/arch22 -q
 ```
 
 Performance monitoring belongs to the future pipeline; no performance script is included in the product test directory. The complete task-book performance matrix and existing per-case records remain in the separate acceptance evidence.
