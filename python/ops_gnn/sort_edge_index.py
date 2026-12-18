@@ -56,10 +56,15 @@ def _resolve_num_nodes(edge_index: torch.Tensor,
                        num_nodes: Optional[int]) -> int:
     """Node count that bounds both keys, read from the device when omitted."""
     if num_nodes is not None:
+        if isinstance(num_nodes, bool):
+            raise TypeError(f'{_OP_NAME}: num_nodes must be an integer, got bool')
         nodes = operator.index(num_nodes)
         if nodes < 0:
             raise ValueError(
                 f'{_OP_NAME}: num_nodes must be non-negative, got {nodes}')
+        if nodes == 0 and edge_index.numel() > 0:
+            raise ValueError(
+                f'{_OP_NAME}: num_nodes must be positive for a non-empty graph')
         return nodes
     if edge_index.numel() == 0:
         return 0
@@ -164,4 +169,7 @@ def sort_edge_index(
             _check_edge_attr(attribute, edge_index.shape[1], edge_index.device)
             moved.append(torch.index_select(attribute, 0, order))
         return sorted_edges, moved
-    return sorted_edges
+    if isinstance(edge_attr, str):
+        return sorted_edges
+    raise TypeError(f'{_OP_NAME}: edge_attr must be a Tensor, a sequence of '
+                    f'Tensors, None, or a string, got {type(edge_attr).__name__}')
