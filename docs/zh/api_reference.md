@@ -1849,7 +1849,7 @@ indptr = torch.tensor([0, 3, 4, 6], dtype=torch.int64, device="npu")
 indices = torch.tensor([5, 7, 5, 1, 2, 9], dtype=torch.int64, device="npu")
 data = torch.tensor([0.5, 1.5, 2.5, 3.5, 4.5, 5.5], dtype=torch.float32, device="npu")
 rows = torch.tensor([2, 0], dtype=torch.int64, device="npu")
-print(ops_gnn.csr_get_row_data(indptr, indices, rows, data))   # tensor([3.5000, 4.5000, 5.5000, 0.5000, 1.5000, 2.5000])
+print(ops_gnn.csr_get_row_data(indptr, indices, rows, data))   # tensor([4.5000, 5.5000, 0.5000, 1.5000, 2.5000])
 ```
 
 **限制与说明**
