@@ -73,6 +73,8 @@ cd scripts
 cd ..
 ```
 
+构建脚本的 `cpp` 阶段默认最多并行 4 个任务，Python 包的原生扩展默认并行编译 4 个任务，以降低编译内存峰值。两者均可通过 `CMAKE_BUILD_PARALLEL_LEVEL` 指定并行数，例如在仓库根目录执行 `CMAKE_BUILD_PARALLEL_LEVEL=4 bash scripts/build.sh cpp` 或 `CMAKE_BUILD_PARALLEL_LEVEL=4 bash scripts/build.sh python`。
+
 ### 方法3：使用CMake（Linux）
 
 ```bash

@@ -114,6 +114,10 @@ def build_with_cmake(cann_target):
     if 'ASCEND_HOME_PATH' not in os.environ:
         raise EnvironmentError("ASCEND_HOME_PATH environment variable not set. Please source set_env.sh first.")
 
+    jobs = os.getenv('CMAKE_BUILD_PARALLEL_LEVEL') or '4'
+    if not jobs.isascii() or not jobs.isdecimal() or jobs.startswith('0'):
+        raise ValueError('CMAKE_BUILD_PARALLEL_LEVEL must be a positive integer')
+
     print(f'NPU 架构: {npu_arch}')
     build_type = os.environ.get('OPSGNN_CMAKE_BUILD_TYPE', 'Release')
     print(f'构建类型: {build_type}')
@@ -140,7 +144,7 @@ def build_with_cmake(cann_target):
     print(f'Running CMake: {" ".join(cmake_cmd)}')
     subprocess.run(cmake_cmd, check=True)
     
-    build_cmd = ['cmake', '--build', cmake_build_dir, '--parallel', '4']
+    build_cmd = ['cmake', '--build', cmake_build_dir, '--parallel', jobs]
     print(f'Running CMake build: {" ".join(build_cmd)}')
     subprocess.run(build_cmd, check=True)
     

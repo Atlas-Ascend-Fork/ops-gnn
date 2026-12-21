@@ -73,6 +73,8 @@ cd scripts
 cd ..
 ```
 
+To reduce peak memory usage, the build script's `cpp` stage runs up to 4 jobs in parallel by default and the Python package builds its native extensions with 4 parallel jobs by default. Set `CMAKE_BUILD_PARALLEL_LEVEL` to override either default, for example `CMAKE_BUILD_PARALLEL_LEVEL=4 bash scripts/build.sh cpp` or `CMAKE_BUILD_PARALLEL_LEVEL=4 bash scripts/build.sh python` from the repository root.
+
 ### Method 3: Using CMake (Linux)
 
 ```bash

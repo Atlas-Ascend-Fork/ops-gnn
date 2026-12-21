@@ -367,6 +367,16 @@ run_tests() {
 # 构建 C++ 二进制
 ###############################################################################
 build_cpp() {
+    local jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-}"
+    if [[ -z "$jobs" ]]; then
+        jobs=$(nproc)
+        if (( jobs > 4 )); then
+            jobs=4
+        fi
+    elif [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+        log_error "CMAKE_BUILD_PARALLEL_LEVEL 必须是正整数"
+    fi
+
     log_info "开始构建 C++ 二进制..."
 
     BUILD_DIR="$PROJECT_ROOT/build/cpp_${CANN_TARGET}"
@@ -385,8 +395,8 @@ build_cpp() {
         "$PROJECT_ROOT"
 
     # 编译
-    log_info "编译 C++ 代码..."
-    cmake --build . --config "$BUILD_TYPE" -j$(nproc)
+    log_info "编译 C++ 代码（并行数: $jobs）..."
+    cmake --build . --config "$BUILD_TYPE" --parallel "$jobs"
 
     # 安装到 output/kernel
     log_info "安装到 output/kernel..."
