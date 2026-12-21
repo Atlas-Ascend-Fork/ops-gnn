@@ -56,9 +56,10 @@ def bench_gather_mm(m, k, n, b_slices):
 def bench_scatter_k1(m, k, n, b_slices):
     a = _randn((m, k), 3)
     b = _randn((b_slices, k, n), 4)
+    idx_b = torch.randint(0, b_slices, (m,), dtype=torch.int64).to(DEVICE)
     idx_c = torch.randint(0, max(m // 4, 1), (m,), dtype=torch.int64)
     num_c = int(idx_c.max().item()) + 1
-    seconds = _timeit(gather_mm_scatter, a, b, None, None, idx_c.to(DEVICE), num_c)
+    seconds = _timeit(gather_mm_scatter, a, b, None, idx_b, idx_c.to(DEVICE), num_c)
     LOGGER.info("scatter_k1 m=%s k=%s n=%s b_slices=%s num_c=%s %.3f ms",
                 m, k, n, b_slices, num_c, seconds * 1e3)
 
@@ -66,9 +67,10 @@ def bench_scatter_k1(m, k, n, b_slices):
 def bench_scatter_k2(m, k, n, b_slices):
     a = _randn((m, k), 5)
     b = _randn((b_slices, n), 6)
+    idx_b = torch.randint(0, b_slices, (m,), dtype=torch.int64).to(DEVICE)
     idx_c = torch.randint(0, max(m // 4, 1), (m,), dtype=torch.int64)
     num_c = int(idx_c.max().item()) + 1
-    seconds = _timeit(gather_mm_scatter, a, b, None, None, idx_c.to(DEVICE), num_c)
+    seconds = _timeit(gather_mm_scatter, a, b, None, idx_b, idx_c.to(DEVICE), num_c)
     LOGGER.info("scatter_k2 m=%s k=%s n=%s b_slices=%s num_c=%s %.3f ms",
                 m, k, n, b_slices, num_c, seconds * 1e3)
 
