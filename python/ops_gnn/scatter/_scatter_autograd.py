@@ -105,8 +105,17 @@ class _ScatterForward(torch.autograd.Function):
             # Scale the upstream gradient per target slot first, then gather it
             # for each source element.  Dividing after the gather is the same
             # arithmetic but would need the divisor at the gathered positions.
-            divisor = _mean_divisor(grad, index, ctx.dim).to(grad.dtype)
-            grad = grad / divisor
+            from . import _scatter_npu
+
+            # Match arch35 MeanValue: narrowing the count before division
+            # can round the group size or overflow it to infinity in FP16.
+            # A2/A3 intentionally count in the source dtype.
+            divisor = _mean_divisor(grad, index, ctx.dim)
+            wide_count = _scatter_npu is not None and _scatter_npu.npu_arch == "dav-3510"
+            if wide_count and grad.dtype in (torch.float16, torch.bfloat16):
+                grad = (grad.float() / divisor.float()).to(grad.dtype)
+            else:
+                grad = grad / divisor.to(grad.dtype)
         gathered = torch.gather(grad, ctx.dim, expanded)
         return gathered, None, None, None, None
 

@@ -1129,6 +1129,22 @@ _backward_reference = _BACKWARD["backward_reference"]
 BACKWARD_CASES = _BACKWARD["BACKWARD_CASES"]
 
 
+@pytest.mark.parametrize("dtype,count,upstream", [
+    (torch.float16, 65536, 32768.0),
+    (torch.float16, 2049, 2048.0),
+    (torch.bfloat16, 257, 256.0),
+])
+def test_backward_mean_large_group(dtype, count, upstream):
+    torch.npu.set_device(DEVICE_ID)
+    # Zero inputs isolate the derivative from forward accumulation error.
+    src = torch.zeros(count, dtype=dtype, device="npu", requires_grad=True)
+    index = torch.zeros(count, dtype=torch.long, device="npu")
+    result = scatter_mean(src, index, dim=0, dim_size=1)
+    result.backward(torch.full_like(result, upstream))
+    expected = torch.full((count,), upstream / count, dtype=dtype)
+    torch.testing.assert_close(src.grad.cpu(), expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize(
     "shape,index_values,dim,dim_size,reduce,dtype,tol", BACKWARD_CASES
 )
