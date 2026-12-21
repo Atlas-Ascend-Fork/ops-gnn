@@ -2159,11 +2159,11 @@ import torch
 import ops_gnn
 
 a = torch.randn(4, 8, device="npu")
-b = torch.randn(3, 8, 6, device="npu")
+b = torch.randn(3, 8, 8, device="npu")
 idx_b = torch.tensor([1, 2, 0, 1], device="npu")
 idx_c = torch.tensor([0, 1, 0, 1], device="npu")
 
-acc = ops_gnn.gather_mm_scatter(a, b, idx_b=idx_b, idx_c=idx_c)  # [2, 6]
+acc = ops_gnn.gather_mm_scatter(a, b, idx_b=idx_b, idx_c=idx_c)  # [2, 8]
 ```
 
 **限制与说明**
