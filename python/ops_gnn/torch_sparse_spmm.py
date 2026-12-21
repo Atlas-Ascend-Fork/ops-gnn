@@ -356,7 +356,9 @@ def _cached_coo_layout(index, m):
     if cached is not None and cached[0]() is index:
         _COO_LAYOUTS.move_to_end(key)
         return cached[1:]
-    layout = _build_coo_layout(index, m)
+    # A later training call may save this topology for backward, even after inference warmup.
+    with torch.inference_mode(False):
+        layout = _build_coo_layout(index, m)
 
     def release(ref):
         entry = _COO_LAYOUTS.get(key)
@@ -410,8 +412,9 @@ def _sparse_rowptr(src, other):
             raise ValueError("SparseTensor row out of range")
         if row.numel() > 1 and bool((row[1:] < row[:-1]).any().item()):
             raise ValueError("SparseTensor row must be sorted")
-        # The registered ind2ptr implementation constructs and caches this pointer.
-        ptr = storage.rowptr()
+        # SparseTensor retains the lazy row pointer for subsequent training calls.
+        with torch.inference_mode(False):
+            ptr = storage.rowptr()
     return ptr
 
 

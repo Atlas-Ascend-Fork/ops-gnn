@@ -284,6 +284,24 @@ def test_current_stream_and_cpu_preserved():
     torch.testing.assert_close(torch_sparse.spmm(torch.stack((row, col)), v, 4, 4, mat), expected)
 
 
+@pytest.mark.parametrize("reduce", ["sum", "mean"])
+def test_sparse_lazy_rowptr_after_inference(reduce):
+    row = torch.tensor([0, 0, 1], device="npu")
+    col = torch.tensor([0, 1, 0], device="npu")
+    value = torch.tensor([2., 3., 4.], device="npu", requires_grad=True)
+    mat = torch.tensor([[4.], [5.]], device="npu", requires_grad=True)
+    sparse = torch_sparse.SparseTensor(row=row, col=col, value=value, sparse_sizes=(2, 2), is_sorted=True)
+    with torch.inference_mode():
+        warm = sparse.spmm(mat, reduce)
+    result = sparse.spmm(mat, reduce)
+    scale = 0.5 if reduce == "mean" else 1.0
+    torch.testing.assert_close(warm.cpu(), torch.tensor([[23. * scale], [16.]]))
+    torch.testing.assert_close(result, warm)
+    result.sum().backward()
+    torch.testing.assert_close(value.grad.cpu(), torch.tensor([4. * scale, 5. * scale, 4.]))
+    torch.testing.assert_close(mat.grad.cpu(), torch.tensor([[2. * scale + 4.], [3. * scale]]))
+
+
 def test_sparse_row_validation():
     mat = torch.ones(4, 3, device="npu")
     for row, message in [([-1, 2], "out of range"), ([2, 1], "sorted")]:
@@ -717,10 +735,17 @@ def test_inference_indices_are_not_cached():
         assert npu.validation_cache_info().coo_entries == 0
 
 
-def test_coo_gradients_survive_layout_reuse():
+@pytest.mark.parametrize("inference_warmup", [False, True])
+@pytest.mark.parametrize("sorted_rows", [False, True])
+def test_coo_gradients_survive_layout_reuse(inference_warmup, sorted_rows):
     npu.clear_validation_cache()
     index, value, mat = coo_inputs()
-    check_coo(index, value, mat)
+    if sorted_rows:
+        order = index[0].cpu().argsort(stable=True)
+        index = index.cpu()[:, order].contiguous().npu()
+        value = value.cpu()[order].npu()
+    with torch.inference_mode(inference_warmup):
+        check_coo(index, value, mat)
     value.requires_grad_()
     mat.requires_grad_()
     result = npu.coo_spmm(index, value, 3, 3, mat)
