@@ -1048,7 +1048,7 @@ Matches DGL `aten::COOGetData` semantics and backs `g.edge_ids` on COO-only grap
 **Notes:**
 
 - `rows`/`cols` must have equal lengths, or one side has length 1 and broadcasts; both sides must be empty together or non-empty together.
-- The COO edge count must not exceed `INT32_MAX`; non-empty `data` must hold one value per edge.
+- The COO edge count and query count (`max(rows.numel(), cols.numel())`) must not exceed `INT32_MAX`; non-empty `data` must hold one value per edge.
 - On A2/A3 the launch is asynchronous on the current PyTorch NPU stream; synchronize with `torch.npu.synchronize()` before reading results on the host.
 - The host picks `blocks = min(ceil(queries × edges / 262144), queries)`: every
   block needs at least one query, so with very few queries the block count is

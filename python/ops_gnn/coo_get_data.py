@@ -25,6 +25,7 @@ def coo_get_data(
     graphs. The first match wins, a miss returns ``-1``, and a size-1
     ``rows``/``cols`` side broadcasts. Non-empty ``data`` replaces the edge
     index with the matched value. Runs asynchronously on the current NPU stream.
+    The edge count and the broadcast query count must each fit in a signed 32-bit integer.
 
     Args:
         row: 1-D NPU int32/int64 COO source ids.

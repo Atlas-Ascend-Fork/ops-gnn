@@ -966,7 +966,7 @@ def coo_get_data(
 **注意事项：**
 
 - `rows`/`cols` 长度必须相同，或其中一侧长度为 1 进行广播；两侧必须同时为空或同时非空。
-- `row`/`col` 的边数不超过 `INT32_MAX`；`data` 非空时必须与边数一致。
+- `row`/`col` 的边数和查询数（`max(rows.numel(), cols.numel())`）均不得超过 `INT32_MAX`；`data` 非空时必须与边数一致。
 - 在 A2/A3 上异步执行于当前 PyTorch NPU stream；如需在 Host 读取结果，请先 `torch.npu.synchronize()`。
 - Host 按 `blocks = min(ceil(查询数 × 边数 / 262144), 查询数)` 选择并行度：
   每个 block 至少负责 1 个查询，因此查询数很少时按查询数封顶，单核比较次数可能超过
