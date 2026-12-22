@@ -4553,6 +4553,8 @@ byte-mean zero-divisor conventions. This A2 change does not alter that backend.
 
 Ascend A2/A3 (arch22) and Ascend 950 (arch35) both support `non_diag_mask` and the NPU frontend adapters for `SparseTensor.set_diag/fill_diag`. On A2/A3 `non_diag_mask` runs a native arch22 kernel with the same semantics described below. `torch_sparse_random_walk*` still requires the 950 kernel and raises `RuntimeError` on A2/A3.
 
+On A2/A3, `import ops_gnn` also installs the NPU frontends for `torch_sparse.spmm` (COO), `torch_sparse.matmul`, `SparseTensor.spmm/matmul/__matmul__`, and `torch.ops.torch_sparse.spmm_sum/spmm_mean`. The NPU path calls ops-gnn native CSR kernels (`spmm_sum_csr`/`unified_spmm_csr` for unweighted inputs and `spmm_mul_sum_csr` for weighted inputs); first-order gradients reuse `csr_transpose` plus the same SpMM kernels for the dense operand and `sddmm_csr` (`dot` or `mul`) for edge weights. Supported reductions are `sum`, `add` and `mean` with float16/float32 two-dimensional dense operands and optional one- or two-dimensional `value`; `min`/`max` and higher-rank dense inputs raise `NotImplementedError` or `ValueError` on A2/A3. COO inputs are stably ordered into CSR. The PyG `spmm` helper and its GCN/GIN aliases route NPU `SparseTensor` inputs to this frontend, while CPU/CUDA inputs keep the upstream implementation.
+
 ### non_diag_mask
 
 ```text

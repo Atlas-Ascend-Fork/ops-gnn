@@ -4113,6 +4113,8 @@ values = ops_gnn.segment_coo(src, index, dim_size=4, reduce="sum")
 
 Ascend A2/A3（arch22）与 Ascend 950（arch35）均支持 `non_diag_mask` 以及 `SparseTensor.set_diag/fill_diag` 的 NPU 前端适配；A2/A3 的 `non_diag_mask` 使用 arch22 原生内核，语义与下文一致。`torch_sparse_random_walk*` 仍仅在 950 上提供原生内核，A2/A3 调用会抛出 `RuntimeError`。
 
+A2/A3 上 `import ops_gnn` 同时安装 `torch_sparse.spmm`（COO）、`torch_sparse.matmul`、`SparseTensor.spmm/matmul/__matmul__` 以及 `torch.ops.torch_sparse.spmm_sum/spmm_mean` 的 NPU 前端。NPU 路径调用 ops-gnn 原生 CSR 内核（无权输入使用 `spmm_sum_csr`/`unified_spmm_csr`，加权输入使用 `spmm_mul_sum_csr`）；一阶反向对稠密操作数复用 `csr_transpose` 与上述 SpMM 内核，对边权重复用 `sddmm_csr`（`dot` 或 `mul`）。支持的归约为 `sum`/`add`/`mean`，稠密输入为 float16/float32 二维张量，`value` 可为一维或二维；A2/A3 上 `min`/`max` 与高维稠密输入分别抛出 `NotImplementedError` 或 `ValueError`。COO 输入先按行稳定排序转换为 CSR。PyG 的 `spmm` 工具及 GCN/GIN 别名会把 NPU `SparseTensor` 输入路由到该前端，CPU/CUDA 输入保持上游实现。
+
 ### non_diag_mask
 
 ```text

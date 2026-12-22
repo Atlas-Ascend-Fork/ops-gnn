@@ -190,6 +190,10 @@ def _install_torch_sparse_frontends() -> None:
                 library.impl(name, implementation)
         _frontend_state["conversion_library"] = library
 
+    if not _ARCH35:
+        from .torch_sparse_spmm_arch22 import install_spmm_frontend
+        install_spmm_frontend()
+
     import torch_sparse.diag as diag
 
     installed_set_diag = _frontend_state.get("set_diag")
