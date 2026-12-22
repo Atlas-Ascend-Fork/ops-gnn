@@ -204,6 +204,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3 arch22, 950 arch35) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
 | `fps` | torch_cluster-compatible farthest point sampling | NPU (A2/A3 arch22, 950 arch35) | [fps — Farthest Point Sampling](docs/en/api_reference.md#fps--farthest-point-sampling) |
 | `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |
+| `sample` | Uniform with-replacement CSR neighbor sampling (torch_sparse.sample parity) | NPU (A2/A3 arch22, 950 arch35) | [sample — CSR Neighbor Sampling](docs/en/api_reference.md#sample--csr-neighbor-sampling-torch_sparsesample-parity) |
 | `subgraph` | Induced subgraph of a CSR graph on a node subset (nodes-order relabelling, optional original edge ids) | NPU (A2/A3 arch22, 950 arch35) | [subgraph — CSR Induced Subgraph](docs/en/api_reference.md#subgraph--csr-induced-subgraph) |
 | `segment_max_csr` | Segmented max reduction on CSR format | NPU | [segment_max_csr — CSR Segmented Max](docs/en/api_reference.md#segment_max_csr--csr-segmented-max) |
 | `segment_csr` / `segment_*_csr` | int64 CSR segment reduction family (sum/add/mean/min/max) | NPU (A2/A3, 950) | [segment_csr — int64 CSR Segment Reductions](docs/en/api_reference.md#segment_csr--int64-csr-segment-reductions) |

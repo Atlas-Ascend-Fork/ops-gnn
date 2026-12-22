@@ -35,6 +35,7 @@
 #include "csr_get_row_data/op_host/csr_get_row_data.h"
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "non_diag_mask/op_host/non_diag_mask.h"
+#include "sample/op_host/sample.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -371,6 +372,17 @@ void BindCoalesce(py::module_& m)
           py::arg("edge_index"), py::arg("edge_attr"), py::arg("num_nodes"), py::arg("reduce"),
           py::arg("is_sorted"), py::arg("sort_by_row"),
           "Coalesce (deduplicate and reduce) a COO edge list on Ascend NPU");
+}
+
+// Uniform neighbor sampling has a native kernel on both targets, so the
+// binding is shared; each architecture supplies its own launch path.
+void BindSample(py::module_& m)
+{
+    m.def("sample", &opsgnn::sample_npu, py::arg("rowptr"), py::arg("col"),
+          py::arg("num_neighbors"), py::arg("subset") = py::none(),
+          py::arg("seed") = 0,
+          "Uniform neighbor sampling with replacement on a CSR graph (NPU)",
+          py::call_guard<py::gil_scoped_release>());
 }
 
 // The induced CSR subgraph has a native kernel on both targets, so the binding
@@ -736,6 +748,7 @@ void BindArch22(py::module_& m)
     BindCooGetData(m);
     BindCooGetDataAndIndices(m);
     BindCooIsNonzero(m);
+    BindSample(m);
     BindSubgraph(m);
     RegisterFps(m);
 }
@@ -854,6 +867,7 @@ void BindArch35(py::module_& m)
     BindSegmentCoo(m);
     BindArch35Gather(m);
     BindArch35NeighborSearch(m);
+    BindSample(m);
     BindSubgraph(m);
 }
 #endif

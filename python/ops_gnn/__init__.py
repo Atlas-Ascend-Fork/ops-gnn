@@ -71,6 +71,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .coo_row_wise_per_etype_sampling import coo_row_wise_per_etype_sampling
     from .csr_row_wise_sampling_uniform_fused import csr_row_wise_sampling_uniform_fused
     from .neighbor_sampler import neighbor_sampler, neighbor_sample
+    from .sample import sample
     from .fps import fps
     from .gather_csr import gather_csr
     from .csr_get_row_nnz import csr_get_row_nnz
@@ -143,6 +144,7 @@ if _pybind.npu_arch == 'dav-2201':
         'csr_row_wise_sampling_uniform_fused',
         'neighbor_sampler',
         'neighbor_sample',
+        'sample',
         'fps',
         'gather_csr',
         'csr_get_row_nnz',
@@ -243,6 +245,7 @@ else:
     from .disjoint_union_coo import disjoint_union_coo
     from .coo_to_csr import coo_to_csr
     from .random_walk import random_walk
+    from .sample import sample
     from .subgraph import subgraph
     from .scatter import (
         native_available,
@@ -281,6 +284,7 @@ else:
         'gather_coo',
         'grid_cluster',
         'random_walk',
+        'sample',
         'subgraph',
         'scatter',
         'scatter_sum',

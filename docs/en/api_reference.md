@@ -4146,6 +4146,92 @@ over int32/int64 with both multigraph and duplicate-free inputs:
 NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
 ```
 
+### sample — CSR Neighbor Sampling (torch_sparse.sample parity)
+
+**Function Signature:**
+
+```python
+def sample(
+    rowptr: Tensor,
+    col: Tensor,
+    num_neighbors: int,
+    subset: Optional[Tensor] = None,
+    seed: Optional[int] = None,
+) -> Tensor:
+```
+
+NPU implementation of PyG's ``torch_sparse.sample``: for each selected CSR row,
+draw ``num_neighbors`` neighbors uniformly with replacement and return a
+``[num_rows, num_neighbors]`` tensor of neighbor node ids. A
+``torch_sparse.SparseTensor`` may also be passed as the first argument
+(``sample(src, num_neighbors, subset=None, seed=None)``).
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| rowptr | Tensor | Input | 1-D `torch.int32`/`torch.int64` NPU CSR row offsets of length `N + 1` |
+| col | Tensor | Input | CSR neighbor node ids sharing `rowptr`'s dtype/device |
+| num_neighbors | int | Input | Number of samples per row in `[0, 2**31 - 1]` (with replacement) |
+| subset | Optional[Tensor] | Input | Optional 1-D row ids (same dtype/device); defaults to rows `0..N-1` |
+| seed | Optional[int] | Input | Optional reproducible seed in `[0, 2**32)`; defaults to a CPU RNG seed |
+
+**Return Value:**
+
+An NPU tensor of shape `[num_rows, num_neighbors]` with the same dtype/device
+as `col`; each value is a neighbor of the selected row. Rows with degree 0 (or
+invalid `subset` entries) are filled with `0`.
+
+**Description:**
+
+For each selected row, the kernel hashes `(seed, output row index, sample
+index)` with a device-side Mix32 counter hash to pick a uniform local index in
+`[0, degree)`, then reads `col[rowptr[row] + local]`. Identical inputs and seed
+produce identical outputs on arch22 and arch35, independent of core scheduling.
+
+**Implementation:**
+
+- **Host layer**: validates metadata, allocates the output, and launches on the
+  current NPU stream; partitions by rows (arch22) or output elements (arch35)
+- **arch22 (A2/A3, `dav-2201`)**: Ascend C AIV kernel `SampleEntryInt32/Int64`
+  with row-range parallelism and a final DCache clean/invalidate
+- **arch35 (Ascend 950)**: SIMT kernel `SampleStageKernel<I>` using the same
+  Mix32 hash so both targets agree elementwise
+- No `torch_sparse` dependency; call `ops_gnn.sample` after `import ops_gnn`
+
+**Notes:**
+
+- `rowptr`, `col` and optional `subset` must be on one NPU; `rowptr` must be
+  non-empty; all index tensors must share int32/int64 dtype
+- Valid CSR invariants are assumed; the kernel clamps ranges defensively but
+  does not scan all CSR values on the host
+- With-replacement sampling only; `num_neighbors == 0` returns `[num_rows, 0]`;
+  an empty `subset` returns `[0, K]`
+- Forward only, no autograd
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+rowptr = torch.tensor([0, 2, 5], dtype=torch.int64, device="npu")
+col = torch.tensor([1, 2, 0, 1, 2], dtype=torch.int64, device="npu")
+subset = torch.tensor([1, 0], dtype=torch.int64, device="npu")
+out = ops_gnn.sample(rowptr, col, 4, subset, seed=42)
+# out.shape == (2, 4); each row contains neighbors of the selected node
+```
+
+**Tests and Performance:**
+
+```bash
+PYTHONPATH=python pytest test/sample/arch22/test_sample.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python python test/sample/arch22/benchmark_sample.py
+PYTHONPATH=python pytest test/sample/arch35/test_sample.py -v
+```
+
+---
+
 ### subgraph — CSR Induced Subgraph
 
 **Function Signature:**

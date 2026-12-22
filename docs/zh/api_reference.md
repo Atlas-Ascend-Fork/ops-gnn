@@ -3757,6 +3757,86 @@ python -m pytest test/coo_has_duplicate/arch22 -v
 NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
 ```
 
+### sample — CSR 邻居采样（对齐 torch_sparse.sample）
+
+**函数签名：**
+
+```python
+def sample(
+    rowptr: Tensor,
+    col: Tensor,
+    num_neighbors: int,
+    subset: Optional[Tensor] = None,
+    seed: Optional[int] = None,
+) -> Tensor:
+```
+
+PyG 生态 `torch_sparse.sample` 的 NPU 版本：对每个选中行有放回地均匀采样
+`num_neighbors` 个邻居，返回 `[num_rows, num_neighbors]` 的邻居节点 id 张量。
+也接受 `torch_sparse.SparseTensor` 作为第一个参数（调用形式
+`sample(src, num_neighbors, subset=None, seed=None)`）。
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|-----------|------|
+| rowptr | Tensor | 输入 | CSR 行偏移，一维 `torch.int32`/`torch.int64` NPU Tensor，长度 `N + 1` |
+| col | Tensor | 输入 | CSR 列索引（邻居节点 id），与 `rowptr` 同 dtype、同设备 |
+| num_neighbors | int | 输入 | 每行采样个数，范围 `[0, 2**31 - 1]`；允许重复采样 |
+| subset | Optional[Tensor] | 输入 | 可选一维行 id（同 dtype、同设备）；省略时采样 `0..N-1` |
+| seed | Optional[int] | 输入 | 可选随机种子，范围 `[0, 2**32)`；省略时从 CPU RNG 取种子 |
+
+**返回值说明：**
+
+返回形状 `[num_rows, num_neighbors]` 的 NPU Tensor，dtype/设备与 `col` 一致；
+每个元素属于对应选中行的邻居集合。行度数为 0（或 `subset` 越界）的行输出全部为 `0`。
+
+**功能说明：**
+
+对每个选中 CSR 行，按 `(seed, 输出行号, 采样序号)` 的设备端 Mix32 计数器哈希
+在 `[0, degree)` 内均匀选取邻居下标，并读取 `col[rowptr[row] + local]`。
+同一输入与 `seed` 在 arch22/arch35 上输出逐元素一致且可复现，
+不依赖多核调度顺序。
+
+**实现架构：**
+
+- **Host 层**：参数校验、输出分配、当前 NPU stream 发射；按行分片（arch22）或按输出元素分片（arch35）
+- **arch22（A2/A3，`dav-2201`）**：Ascend C AIV 内核 `SampleEntryInt32/Int64`，按行区间多核并行，标量写入后统一刷新 DCache
+- **arch35（Ascend 950）**：SIMT 内核 `SampleStageKernel<I>`，每个线程处理若干输出元素，统一使用相同 Mix32 哈希
+- 不依赖 `torch_sparse`；`import ops_gnn` 后直接调用 `ops_gnn.sample`
+
+**注意事项：**
+
+- `rowptr`、`col`、`subset` 必须位于同一 NPU 设备；`rowptr` 非空，`rowptr`/`col` 同 dtype，
+  `subset`（若有）同 dtype；仅支持 `int32`/`int64` 索引
+- 假设 `rowptr` 为有效 CSR 指针（非负、非降、末元素不超过 `col.numel()`）；
+  内核会做安全裁剪，不额外做设备值扫描校验
+- 仅支持有放回采样；`num_neighbors == 0` 返回 `[num_rows, 0]`；空 `subset` 返回 `[0, K]`
+- 仅前向，无 autograd
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+rowptr = torch.tensor([0, 2, 5], dtype=torch.int64, device="npu")
+col = torch.tensor([1, 2, 0, 1, 2], dtype=torch.int64, device="npu")
+subset = torch.tensor([1, 0], dtype=torch.int64, device="npu")
+out = ops_gnn.sample(rowptr, col, 4, subset, seed=42)
+# out.shape == (2, 4)，每行元素来自对应节点在 col 中的邻居
+```
+
+**测试与性能：**
+
+```bash
+PYTHONPATH=python pytest test/sample/arch22/test_sample.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python python test/sample/arch22/benchmark_sample.py
+PYTHONPATH=python pytest test/sample/arch35/test_sample.py -v
+```
+
+---
+
 ### subgraph — CSR 诱导子图
 
 **函数签名：**
