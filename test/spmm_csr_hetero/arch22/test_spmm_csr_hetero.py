@@ -418,6 +418,14 @@ def test_invalid_sources_with_equal_node_types(api):
                 reduce="sum")
 
 
+@pytest.mark.parametrize("actual,expected", [
+    (1.0, float("inf")), (float("-inf"), float("inf")), (float("inf"), 1.0),
+])
+def test_reference_rejects_infinity_mismatch(actual, expected):
+    with pytest.raises(AssertionError):
+        check_close(torch.tensor([actual]), torch.tensor([expected]), 1e-5, 1e-6)
+
+
 def test_reference_issue_example():
     indptr = torch.tensor([0, 1, 2, 0, 2])
     indices = torch.tensor([0, 1, 0, 0])

@@ -176,6 +176,8 @@ def check_close(got, expected, rtol, atol, scale=None, scale_atol=0.0):
     difference = (got - expected).abs()
     matched_infinity = (torch.isinf(got) & torch.isinf(expected) &
                         (torch.sign(got) == torch.sign(expected)))
+    if bool(((torch.isinf(got) | torch.isinf(expected)) & ~matched_infinity).any()):
+        raise AssertionError("infinity position or sign mismatch")
     difference = difference.masked_fill(matched_infinity, 0.0)
     allowance = atol + rtol * expected.abs()
     if scale is not None:
