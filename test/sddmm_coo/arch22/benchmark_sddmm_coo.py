@@ -53,24 +53,21 @@ def main():
     row = torch.randint(args.rows, (args.edges,)).to(index_dtype)
     col = torch.randint(args.columns, (args.edges,)).to(index_dtype)
 
-    lhs = torch.randn(args.rows, args.features, dtype=dtype)
-    rhs = torch.randn(args.columns, args.features, dtype=dtype)
+    target_sizes = (args.rows, args.edges, args.columns)
+    lhs = None if args.op == "copy_rhs" else torch.randn(target_sizes[args.lhs_target], args.features, dtype=dtype)
+    rhs = None if args.op == "copy_lhs" else torch.randn(target_sizes[args.rhs_target], args.features, dtype=dtype)
     if args.op == "div":
         rhs = rhs.abs() + 0.5
     row = row.npu()
     col = col.npu()
-    lhs = lhs.npu()
-    rhs = rhs.npu()
+    lhs = lhs.npu() if lhs is not None else None
+    rhs = rhs.npu() if rhs is not None else None
 
     call = {
         "op": args.op,
         "lhs_target": args.lhs_target,
         "rhs_target": args.rhs_target,
     }
-    if args.op == "copy_lhs":
-        call["rhs"] = None
-    elif args.op == "copy_rhs":
-        call["lhs"] = None
 
     for _ in range(args.warmup):
         sddmm_coo(row, col, lhs, rhs, **call)
