@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-->
+
 # ops-gnn
 
 English | [简体中文](README.md)
@@ -194,6 +204,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `disjoint_union_coo` | Concatenate COO matrices with cumulative offsets (DGL `DisjointUnionCoo` parity) | NPU (A2/A3 arch22, 950 arch35) | [disjoint_union_coo — COO concatenation](docs/en/api_reference.md) |
 | `fps` | torch_cluster-compatible farthest point sampling | NPU (A2/A3 arch22, 950 arch35) | [fps — Farthest Point Sampling](docs/en/api_reference.md#fps--farthest-point-sampling) |
 | `random_walk` | Uniform or node2vec-biased random walks on COO graphs | NPU | [random_walk — NPU Random Walk](docs/en/api_reference.md#random_walk--npu-random-walk) |
+| `subgraph` | Induced subgraph of a CSR graph on a node subset (nodes-order relabelling, optional original edge ids) | NPU (A2/A3 arch22, 950 arch35) | [subgraph — CSR Induced Subgraph](docs/en/api_reference.md#subgraph--csr-induced-subgraph) |
 | `segment_max_csr` | Segmented max reduction on CSR format | NPU | [segment_max_csr — CSR Segmented Max](docs/en/api_reference.md#segment_max_csr--csr-segmented-max) |
 | `segment_csr` / `segment_*_csr` | int64 CSR segment reduction family (sum/add/mean/min/max) | NPU (A2/A3, 950) | [segment_csr — int64 CSR Segment Reductions](docs/en/api_reference.md#segment_csr--int64-csr-segment-reductions) |
 | `segment_coo` / `segment_*_coo` | Sorted COO segment reduction family (sum/add/mean/min/max) | NPU (A2/A3, 950) | [segment_coo — Sorted COO segment reductions](docs/en/api_reference.md#segment_coo--sorted-coo-segment-reductions) |

@@ -4146,6 +4146,109 @@ over int32/int64 with both multigraph and duplicate-free inputs:
 NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
 ```
 
+### subgraph — CSR Induced Subgraph
+
+**Function Signature:**
+
+```python
+def subgraph(
+    rowptr: Tensor,
+    col: Tensor,
+    nodes: Tensor,
+    return_edge_id: bool = True,
+) -> Union[Tuple[Tensor, Tensor], Tuple[Tensor, Tensor, Tensor]]:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| rowptr | Tensor | Input | 1-D `torch.int32` or `torch.int64` NPU CSR row offsets of length `num_nodes + 1` |
+| col | Tensor | Input | 1-D CSR column indices sharing `rowptr`'s dtype and device |
+| nodes | Tensor | Input | 1-D selected node ids sharing `rowptr`'s dtype; unique values in `[0, num_nodes)` |
+| return_edge_id | bool | Input | When True, also return each kept edge's original position in `col` |
+
+**Return Value:**
+
+Returns `(out_rowptr, out_col)`, or `(out_rowptr, out_col, out_eid)` when
+`return_edge_id=True`. All outputs share the input index dtype and NPU device.
+
+- `out_rowptr`: shape `[len(nodes) + 1]`, rows ordered as in `nodes`
+- `out_col`: destinations of kept edges relabelled to their position in `nodes`, shape `[num_kept_edges]`
+- `out_eid`: original `col` index of each kept edge, shape `[num_kept_edges]`
+
+**Description:**
+
+Extracts the subgraph of CSR graph `(rowptr, col)` induced on `nodes`, in
+`nodes` order. Only edges whose destination is also in `nodes` are kept, each
+destination is relabelled to its position in `nodes`, and duplicate edges keep
+their input order within a row.
+
+**Implementation Architecture:**
+
+- **Host layer**: validates inputs and selects the execution path; larger
+  subgraphs launch map / count / prefix / scatter phases, small ones use a
+  single-pass path
+- **Kernel mode**: Ascend C; blocks partition rows/output edges on full 64-byte
+  cache lines
+- **Mapping**: when `q <= 65536` and `n <= 65536` the map is replicated in UB as
+  uint16 bit patterns; otherwise a global int32 map is used
+
+Both architectures implement the same contract (row order, relabelling, edge id
+semantics and duplicate order); their kernels differ:
+
+- **arch22 (A2/A3, `dav-2201`)**: multi-phase (or single-pass) Ascend C kernel
+  with an optional UB-resident node map
+- **arch35 (Ascend 950)**: SIMT kernel with six launches per call
+  (map / count / 256-row chunk scan / chunk-sum scan / scatter); the map is
+  always global int32. When `e <= 16 * n` count and scatter use one warp per
+  32 rows (one row per lane, with rows of degree > 16 handed back to the whole
+  warp); otherwise one warp owns one row
+
+**Notes:**
+
+- `rowptr`, `col` and `nodes` must be 1-D tensors with the same dtype (int32 or
+  int64) on the same NPU
+- `nodes` must contain unique ids in `[0, num_nodes)`; other CSR invariants are
+  not checked
+- Node, edge and selected-node counts must not exceed `2^31 - 1`
+- Integer results match exactly; forward only
+- Native kernels are provided for arch22 (A2/A3, `dav-2201`) and arch35
+  (Ascend 950, SIMT)
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu:0"
+rowptr = torch.tensor([0, 2, 4, 6], dtype=torch.int64, device=device)
+col = torch.tensor([1, 2, 0, 2, 0, 1], dtype=torch.int64, device=device)
+nodes = torch.tensor([2, 0], dtype=torch.int64, device=device)
+
+out_rowptr, out_col, out_eid = ops_gnn.subgraph(rowptr, col, nodes)
+# out_rowptr = [0, 1, 2]; out_col = [1, 0]; out_eid = [4, 1]
+```
+
+**Tests and Performance:**
+
+```bash
+# Correctness tests (arch22)
+PYTHONPATH=python pytest test/subgraph/arch22/test_subgraph.py -v
+
+# Performance benchmark (arch22)
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/subgraph/arch22/benchmark_subgraph.py
+
+# arch35 (Ascend 950) correctness and performance; skipped on A2/A3 by conftest.py
+PYTHONPATH=python pytest test/subgraph/arch35/test_subgraph.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/subgraph/arch35/benchmark_subgraph.py
+```
+
+---
+
 ## Testing Guide
 
 ### neighbor_sampler — PyG Neighbor Sampling

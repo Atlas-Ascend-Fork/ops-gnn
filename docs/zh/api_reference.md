@@ -3757,6 +3757,104 @@ python -m pytest test/coo_has_duplicate/arch22 -v
 NPU_DEVICE_ID=0 python test/coo_has_duplicate/arch22/benchmark_coo_has_duplicate.py
 ```
 
+### subgraph — CSR 诱导子图
+
+**函数签名：**
+
+```python
+def subgraph(
+    rowptr: Tensor,
+    col: Tensor,
+    nodes: Tensor,
+    return_edge_id: bool = True,
+) -> Union[Tuple[Tensor, Tensor], Tuple[Tensor, Tensor, Tensor]]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|-----------|------|
+| rowptr | Tensor | 输入 | CSR 行偏移，一维 `torch.int32` 或 `torch.int64` NPU Tensor，长度 `num_nodes + 1` |
+| col | Tensor | 输入 | CSR 列索引，一维 Tensor，与 `rowptr` 同 dtype、同设备 |
+| nodes | Tensor | 输入 | 被选中的节点，一维 Tensor，与 `rowptr` 同 dtype；节点编号在 `[0, num_nodes)` 内且不重复 |
+| return_edge_id | bool | 输入 | 为 True 时同时返回每条输出边在原始 `col` 中的位置 |
+
+**返回值说明：**
+
+返回 `(out_rowptr, out_col)`；当 `return_edge_id=True` 时返回
+`(out_rowptr, out_col, out_eid)`。所有输出与输入同 dtype，位于同一 NPU 设备。
+
+- `out_rowptr`：shape `[len(nodes) + 1]`，行顺序与 `nodes` 一致
+- `out_col`：被保留边的目标节点在 `nodes` 中的位置，shape `[num_kept_edges]`
+- `out_eid`：每条保留边在原始 `col` 中的下标，shape `[num_kept_edges]`
+
+**功能说明：**
+
+按 `nodes` 顺序构建 CSR 图 `(rowptr, col)` 在节点子集上的诱导子图。
+仅保留两端都在 `nodes` 中的边，目标节点重编号为它在 `nodes` 中的位置；
+同一行内的重复边保持输入顺序。
+
+**实现架构：**
+
+- **Host 层**：参数校验，按形状选择执行路径；大子图依次启动 map / count /
+  prefix / scatter 四个阶段，小子图走单遍实现
+- **Kernel 模式**：Ascend C，多核按完整 64 字节 cache line 划分行区间
+- **映射缓存**：`q <= 65536` 且 `n <= 65536` 时映射表驻留 UB（uint16 位模式），
+  否则使用全局 int32 映射表
+
+两个架构实现同一契约（行序、重编号、edge id 语义、重复边保序均相同），
+但内核形态不同：
+
+- **arch22（A2/A3，`dav-2201`）**：四阶段（或单遍）分阶段 Ascend C 内核，
+  映射表可选驻留 UB
+- **arch35（Ascend 950）**：SIMT 内核，每次调用固定六次 launch
+  （map / count / 256 行分块扫描 / 分块总和扫描 / scatter）；
+  映射表恒为全局 int32；`e <= 16 * n` 时 count 与 scatter 改为一个 warp
+  负责 32 行（每 lane 一行，度数超过 16 的 hub 行交回整个 warp 并行处理），
+  否则一个 warp 负责一行
+
+**注意事项：**
+
+- `rowptr`、`col`、`nodes` 必须同 dtype（int32 或 int64）、同 NPU 设备，
+  且均为一维张量
+- `nodes` 中的节点编号必须唯一且在 `[0, num_nodes)` 内；不满足 CSR 约束的输入不做检查
+- 总节点数、总边数和选取节点数不超过 `2^31-1`
+- 结果为整数精确匹配（无浮点误差）；仅支持前向计算
+- 提供 `arch22`（A2/A3，`dav-2201`）与 `arch35`（Ascend 950，SIMT）两套内核
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu:0"
+rowptr = torch.tensor([0, 2, 4, 6], dtype=torch.int64, device=device)
+col = torch.tensor([1, 2, 0, 2, 0, 1], dtype=torch.int64, device=device)
+nodes = torch.tensor([2, 0], dtype=torch.int64, device=device)
+
+out_rowptr, out_col, out_eid = ops_gnn.subgraph(rowptr, col, nodes)
+# out_rowptr = [0, 1, 2]; out_col = [1, 0]; out_eid = [4, 1]
+```
+
+**测试与性能：**
+
+```bash
+# 运行 subgraph 精度测试（arch22）
+PYTHONPATH=python pytest test/subgraph/arch22/test_subgraph.py -v
+
+# 运行 subgraph 性能测试（arch22）
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/subgraph/arch22/benchmark_subgraph.py
+
+# arch35（Ascend 950）精度与性能测试；在 A2/A3 机器上由 conftest.py 跳过
+PYTHONPATH=python pytest test/subgraph/arch35/test_subgraph.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/subgraph/arch35/benchmark_subgraph.py
+```
+
+---
+
 ## 三、测试指南
 
 ### neighbor_sampler — PyG 邻居采样

@@ -1,3 +1,13 @@
+<!--
+Copyright (c) 2026 Huawei Technologies Co., Ltd.
+This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+CANN Open Software License Agreement Version 2.0 (the "License").
+Please refer to the License for details. You may not use this file except in compliance with the License.
+THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+See LICENSE in the root of the software repository for the full text of the License.
+-->
+
 # ops-gnn
 
 [English](README_en.md) | 简体中文
@@ -193,6 +203,7 @@ print(result.shape)  # torch.Size([4, 6, 64])
 | `disjoint_union_coo` | 多个 COO 按累积偏移合并（对齐 DGL `DisjointUnionCoo`） | NPU（A2/A3 arch22、950 arch35） | [disjoint_union_coo — 多个 COO 合并](docs/zh/api_reference.md) |
 | `fps` | 与 torch_cluster 对齐的最远点采样 | NPU（A2/A3 arch22、950 arch35） | [fps — 最远点采样](docs/zh/api_reference.md#fps--最远点采样) |
 | `random_walk` | COO 图上的均匀或 node2vec 偏置随机游走 | NPU | [random_walk — NPU 随机游走](docs/zh/api_reference.md#random_walk--npu-随机游走) |
+| `subgraph` | CSR 图在节点子集上的诱导子图（按 `nodes` 重编号，返回可选原边号） | NPU（A2/A3 arch22、950 arch35） | [subgraph — CSR 诱导子图](docs/zh/api_reference.md#subgraph--csr-诱导子图) |
 | `segment_max_csr` | CSR 格式的分段最大值运算 | NPU | [segment_max_csr — CSR 分段最大值](docs/zh/api_reference.md#segment_max_csr--csr-分段最大值) |
 | `segment_csr` / `segment_*_csr` | int64 CSR 分段归约算子族（sum/add/mean/min/max） | NPU（A2/A3、950） | [segment_csr — int64 CSR 分段归约算子族](docs/zh/api_reference.md#segment_csr--int64-csr-分段归约算子族) |
 | `segment_coo` / `segment_*_coo` | 排序 COO 分段归约算子族（sum/add/mean/min/max） | NPU（A2/A3、950） | [segment_coo — 排序 COO 分段归约](docs/zh/api_reference.md#segment_coo--排序-coo-分段归约) |

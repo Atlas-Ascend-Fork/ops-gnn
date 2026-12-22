@@ -26,6 +26,7 @@
 #include "segment_coo/op_host/segment_coo.h"
 #include "segment_csr/op_host/segment_csr.h"
 #include "segment_logsumexp/op_host/segment_logsumexp.h"
+#include "subgraph/op_host/subgraph.h"
 #include "scatter/op_host/scatter.h"
 #include "spmm_csr_hetero/op_host/spmm_csr_hetero.h"
 #include "coo_to_csr/op_host/coo_to_csr.h"
@@ -370,6 +371,16 @@ void BindCoalesce(py::module_& m)
           py::arg("edge_index"), py::arg("edge_attr"), py::arg("num_nodes"), py::arg("reduce"),
           py::arg("is_sorted"), py::arg("sort_by_row"),
           "Coalesce (deduplicate and reduce) a COO edge list on Ascend NPU");
+}
+
+// The induced CSR subgraph has a native kernel on both targets, so the binding
+// is shared; each architecture supplies its own host launch path.
+void BindSubgraph(py::module_& m)
+{
+    m.def("subgraph", &opsgnn::subgraph_npu, py::arg("rowptr"), py::arg("col"),
+          py::arg("nodes"),
+          "Extract the CSR subgraph induced on nodes on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
 }
 
 // The disjoint-union concatenation has a native kernel on both targets, so the
@@ -725,6 +736,7 @@ void BindArch22(py::module_& m)
     BindCooGetData(m);
     BindCooGetDataAndIndices(m);
     BindCooIsNonzero(m);
+    BindSubgraph(m);
     RegisterFps(m);
 }
 
@@ -842,6 +854,7 @@ void BindArch35(py::module_& m)
     BindSegmentCoo(m);
     BindArch35Gather(m);
     BindArch35NeighborSearch(m);
+    BindSubgraph(m);
 }
 #endif
 
