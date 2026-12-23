@@ -19,9 +19,9 @@ template <class T>
 __simt_vf__ __aicore__ LAUNCH_BOUND(512) void PermuteValuesCompute(__gm__ int64_t* perm, __gm__ T* value, __gm__ T* out,
                                                                    int64_t elements, int64_t width)
 {
-    int64_t tid = static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() +
-                  AscendC::Simt::GetThreadIdx();
-    int64_t stride = static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
+    int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                  threadIdx.x;
+    int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
     for (int64_t id = tid; id < elements; id += stride) {
         out[id] = value[perm[id / width] * width + id % width];
     }
@@ -31,7 +31,7 @@ template <class T>
 __attribute__((aiv)) __global__ __aicore__ void PermuteValuesKernel(__gm__ int64_t* perm, __gm__ T* value,
                                                                     __gm__ T* out, int64_t elements, int64_t width)
 {
-    AscendC::Simt::VF_CALL<PermuteValuesCompute<T>>(AscendC::Simt::Dim3{512}, perm, value, out, elements, width);
+    asc_vf_call<PermuteValuesCompute<T>>(dim3{512}, perm, value, out, elements, width);
 }
 
 template <class T, class O, class A, int R, class I>
@@ -40,8 +40,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void CsrCompute(__gm__ int64_t* ptr, __
                                                          bool weighted)
 {
     I tid =
-        static_cast<I>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx();
-    I stride = static_cast<I>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
+        static_cast<I>(blockIdx.x) * blockDim.x + threadIdx.x;
+    I stride = static_cast<I>(gridDim.x) * blockDim.x;
     I m = s.m, n = s.n, features = s.k, batches = s.batches, width = s.valueWidth, edges = s.edges;
     I featureShift = 0;
     for (I remaining = features; remaining > 1; remaining >>= 1) {
@@ -84,7 +84,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrKernel(__gm__ int64_t* ptr, _
                                                           __gm__ T* mat, __gm__ O* out, __gm__ int64_t* arg,
                                                           SpmmShape s, bool weighted)
 {
-    AscendC::Simt::VF_CALL<CsrCompute<T, O, A, R, I>>(AscendC::Simt::Dim3{512}, ptr, col, val, mat, out, arg, s,
+    asc_vf_call<CsrCompute<T, O, A, R, I>>(dim3{512}, ptr, col, val, mat, out, arg, s,
                                                       weighted);
 }
 
@@ -94,8 +94,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void CsrComputeFour(__gm__ int64_t* ptr
 {
     // Four adjacent features share row/column traversal and scalar edge weights.
     // This path is selected only when flattened offsets safely fit int32.
-    int32_t tid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx();
-    int32_t stride = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    int32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int32_t stride = gridDim.x * blockDim.x;
     int32_t m = s.m, n = s.n, k = s.k, batches = s.batches, width = s.valueWidth;
     int32_t groups = k / 4;
     int32_t group_shift = 0;
@@ -135,7 +135,7 @@ template <class T, class O, class A>
 __attribute__((aiv)) __global__ __aicore__ void CsrKernelFour(__gm__ int64_t* ptr, __gm__ int64_t* col, __gm__ T* val,
                                                               __gm__ T* mat, __gm__ O* out, SpmmShape s, bool weighted)
 {
-    AscendC::Simt::VF_CALL<CsrComputeFour<T, O, A>>(AscendC::Simt::Dim3{256}, ptr, col, val, mat, out, s, weighted);
+    asc_vf_call<CsrComputeFour<T, O, A>>(dim3{256}, ptr, col, val, mat, out, s, weighted);
 }
 
 // Preserve edge order and the first non-NaN extremum in both prefetch loops.
@@ -156,8 +156,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(1024) void CsrPrefetchCompute(__gm__ int64_t
                                                                   __gm__ T* val, __gm__ T* mat, __gm__ O* out,
                                                                   __gm__ int64_t* arg, int m, int edges)
 {
-    int tid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx();
-    int stride = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    int tid = blockIdx.x * blockDim.x + threadIdx.x;
+    int stride = gridDim.x * blockDim.x;
     for (int id = tid; id < m * K; id += stride) {
         int begin = ptr[id / K], end = ptr[id / K + 1], feature = id % K, best = edges;
         A acc = 0;
@@ -207,7 +207,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrPrefetchKernel(__gm__ int64_t
                                                                   __gm__ T* val, __gm__ T* mat, __gm__ O* out,
                                                                   __gm__ int64_t* arg, int m, int edges, int threads)
 {
-    AscendC::Simt::VF_CALL<CsrPrefetchCompute<T, O, A, R, K>>(AscendC::Simt::Dim3{static_cast<uint32_t>(threads)}, ptr,
+    asc_vf_call<CsrPrefetchCompute<T, O, A, R, K>>(dim3{static_cast<uint32_t>(threads)}, ptr,
                                                               col, val, mat, out, arg, m, edges);
 }
 
@@ -330,12 +330,12 @@ __simt_callee__ __aicore__ inline void ValueGradScalarWarp(
     __gm__ float* grad, __gm__ float* out, SpmmShape s)
 {
     constexpr int64_t warpSize = 32;
-    int64_t lane = AscendC::Simt::GetThreadIdx() % warpSize;
-    int64_t warp = static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) *
-                       (AscendC::Simt::GetThreadNum() / warpSize) +
-                   AscendC::Simt::GetThreadIdx() / warpSize;
-    int64_t stride = static_cast<int64_t>(AscendC::Simt::GetBlockNum()) *
-                     (AscendC::Simt::GetThreadNum() / warpSize);
+    int64_t lane = threadIdx.x % warpSize;
+    int64_t warp = static_cast<int64_t>(blockIdx.x) *
+                       (blockDim.x / warpSize) +
+                   threadIdx.x / warpSize;
+    int64_t stride = static_cast<int64_t>(gridDim.x) *
+                     (blockDim.x / warpSize);
     for (int64_t edge = warp; edge < s.edges; edge += stride) {
         int64_t row = FindCsrEdgeRow(ptr, s.m, edge);
         int64_t column = col[edge];
@@ -347,7 +347,7 @@ __simt_callee__ __aicore__ inline void ValueGradScalarWarp(
             }
         }
         for (int offset = 16; offset > 0; offset /= 2) {
-            acc += AscendC::Simt::WarpShflDownSync(acc, offset);
+            acc += asc_shfl_down(acc, offset);
         }
         if (lane == 0) {
             if (s.reduce == 1 && ptr[row + 1] > ptr[row]) {
@@ -368,9 +368,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ValueGradCompute(__gm__ int64_t* p
         ValueGradScalarWarp<T>(ptr, col, mat, grad, out, s);
         return;
     }
-    int64_t tid = static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() +
-                  AscendC::Simt::GetThreadIdx();
-    int64_t stride = static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
+    int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                  threadIdx.x;
+    int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
     for (int64_t id = tid; id < s.edges * s.valueWidth; id += stride) {
         int64_t e = id / s.valueWidth;
         int64_t row = FindCsrEdgeRow(ptr, s.m, e);
@@ -392,7 +392,7 @@ template <class T>
 __attribute__((aiv)) __global__ __aicore__ void ValueGradKernel(__gm__ int64_t* ptr, __gm__ int64_t* col, __gm__ T* mat,
                                                                 __gm__ float* grad, __gm__ float* out, SpmmShape s)
 {
-    AscendC::Simt::VF_CALL<ValueGradCompute<T>>(AscendC::Simt::Dim3{512}, ptr, col, mat, grad, out, s);
+    asc_vf_call<ValueGradCompute<T>>(dim3{512}, ptr, col, mat, grad, out, s);
 }
 
 // One warp scans each AIV block's CSR partition and reduces to one status.
@@ -400,10 +400,10 @@ __attribute__((aiv)) __global__ __aicore__ void ValueGradKernel(__gm__ int64_t* 
 __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ValidateCompute(__gm__ int64_t* ptr, __gm__ int64_t* col,
                                                               __gm__ int32_t* status, int64_t m, int64_t n, int64_t e)
 {
-    int64_t lane = AscendC::Simt::GetThreadIdx();
-    int64_t block = AscendC::Simt::GetBlockIdx();
+    int64_t lane = threadIdx.x;
+    int64_t block = blockIdx.x;
     int64_t index = block * 32 + lane;
-    int64_t stride = static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * 32;
+    int64_t stride = static_cast<int64_t>(gridDim.x) * 32;
     int32_t bad = 0;
     for (int64_t i = index; i <= m; i += stride) {
         int64_t v = ptr[i];
@@ -417,7 +417,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ValidateCompute(__gm__ int64_t* pt
         }
     }
     for (int offset = 16; offset > 0; offset /= 2) {
-        int32_t other = AscendC::Simt::WarpShflDownSync(bad, offset);
+        int32_t other = asc_shfl_down(bad, offset);
         bad = other > bad ? other : bad;
     }
     if (lane == 0) {
@@ -427,15 +427,15 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ValidateCompute(__gm__ int64_t* pt
 __attribute__((aiv)) __global__ __aicore__ void ValidateKernel(__gm__ int64_t* ptr, __gm__ int64_t* col,
                                                                __gm__ int32_t* status, int64_t m, int64_t n, int64_t e)
 {
-    AscendC::Simt::VF_CALL<ValidateCompute>(AscendC::Simt::Dim3{32}, ptr, col, status, m, n, e);
+    asc_vf_call<ValidateCompute>(dim3{32}, ptr, col, status, m, n, e);
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ConvertCompute(__gm__ int64_t* src, __gm__ int64_t* dst, int64_t size,
                                                              int64_t output, bool toPtr)
 {
-    int64_t tid = static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() +
-                  AscendC::Simt::GetThreadIdx();
-    int64_t stride = static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
+    int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x +
+                  threadIdx.x;
+    int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
     for (int64_t i = tid; i < output; i += stride) {
         int64_t lo = 0, hi = toPtr ? size : size - 1;
         while (lo < hi) {
@@ -453,5 +453,5 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ConvertCompute(__gm__ int64_t* src
 __attribute__((aiv)) __global__ __aicore__ void ConvertKernel(__gm__ int64_t* src, __gm__ int64_t* dst, int64_t size,
                                                               int64_t output, bool toPtr)
 {
-    AscendC::Simt::VF_CALL<ConvertCompute>(AscendC::Simt::Dim3{512}, src, dst, size, output, toPtr);
+    asc_vf_call<ConvertCompute>(dim3{512}, src, dst, size, output, toPtr);
 }

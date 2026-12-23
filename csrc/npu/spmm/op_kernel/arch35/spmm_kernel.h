@@ -23,40 +23,12 @@
 #pragma once
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 
 #include "spmm_tiling.h"
 
 namespace opsgnn {
 namespace spmm_csr_detail {
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadId()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockIdx()) *
-               static_cast<I>(AscendC::Simt::GetThreadNum()) +
-           static_cast<I>(AscendC::Simt::GetThreadIdx());
-}
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadStride()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockNum()) *
-           static_cast<I>(AscendC::Simt::GetThreadNum());
-}
-
-template <typename T>
-__simt_callee__ __aicore__ inline float ToFloat(T value)
-{
-    return static_cast<float>(value);
-}
-
-// One rounding to the kernel dtype. float16 therefore keeps the sequential
-// half accumulation of the arch22 kernel instead of widening the sum.
-template <typename T>
-__simt_callee__ __aicore__ inline T FromFloat(float value)
-{
-    return static_cast<T>(value);
-}
 
 // cp.async is unavailable here, so the message of one edge is read directly
 // from global memory; the caller passes the already offset-corrected indexes.
@@ -71,18 +43,18 @@ __simt_callee__ __aicore__ inline T MessageValue(__gm__ const T* lhs, __gm__ con
     if (message == SPMM_CSR_COPY_RHS) {
         return rhs[rhsOffset];
     }
-    const float left = ToFloat(lhs[lhsOffset]);
-    const float right = ToFloat(rhs[rhsOffset]);
+    const float left = opsgnn::simt::ToFloat(lhs[lhsOffset]);
+    const float right = opsgnn::simt::ToFloat(rhs[rhsOffset]);
     if (message == SPMM_CSR_ADD) {
-        return FromFloat<T>(left + right);
+        return opsgnn::simt::FromFloat<T>(left + right);
     }
     if (message == SPMM_CSR_SUB) {
-        return FromFloat<T>(left - right);
+        return opsgnn::simt::FromFloat<T>(left - right);
     }
     if (message == SPMM_CSR_MUL) {
-        return FromFloat<T>(left * right);
+        return opsgnn::simt::FromFloat<T>(left * right);
     }
-    return FromFloat<T>(left / right);
+    return opsgnn::simt::FromFloat<T>(left / right);
 }
 
 }  // namespace spmm_csr_detail
@@ -99,7 +71,7 @@ __simt_callee__ __aicore__ inline T ReduceRow(__gm__ const int64_t* ptr, __gm__ 
     using namespace spmm_csr_detail;
     const I begin = static_cast<I>(ptr[row]);
     const I end = static_cast<I>(ptr[row + 1]);
-    T acc = FromFloat<T>(0.0f);
+    T acc = opsgnn::simt::FromFloat<T>(0.0f);
     T nanValue = acc;
     bool seen = false;
     bool hasNan = false;
@@ -108,9 +80,9 @@ __simt_callee__ __aicore__ inline T ReduceRow(__gm__ const int64_t* ptr, __gm__ 
         const T value = MessageValue<T>(lhs, rhs, static_cast<int64_t>(source) * lhsRow + lhsInner,
                                         static_cast<int64_t>(edge) * rhsRow + rhsInner,
                                         shape.message);
-        const float valueF = ToFloat(value);
+        const float valueF = opsgnn::simt::ToFloat(value);
         if (shape.reduce == SPMM_CSR_REDUCE_SUM || shape.reduce == SPMM_CSR_REDUCE_MEAN) {
-            acc = FromFloat<T>(ToFloat(acc) + valueF);
+            acc = opsgnn::simt::FromFloat<T>(opsgnn::simt::ToFloat(acc) + valueF);
             seen = true;
         } else if (valueF != valueF) {
             if (!hasNan) {
@@ -118,21 +90,21 @@ __simt_callee__ __aicore__ inline T ReduceRow(__gm__ const int64_t* ptr, __gm__ 
                 hasNan = true;
             }
         } else if (!seen ||
-                   (shape.reduce == SPMM_CSR_REDUCE_MAX ? valueF > ToFloat(acc)
-                                                        : valueF < ToFloat(acc))) {
+                   (shape.reduce == SPMM_CSR_REDUCE_MAX ? valueF > opsgnn::simt::ToFloat(acc)
+                                                        : valueF < opsgnn::simt::ToFloat(acc))) {
             acc = value;
             seen = true;
         }
     }
     if (shape.reduce == SPMM_CSR_REDUCE_MEAN) {
-        return end > begin ? FromFloat<T>(ToFloat(acc) / static_cast<float>(end - begin))
-                           : FromFloat<T>(0.0f);
+        return end > begin ? opsgnn::simt::FromFloat<T>(opsgnn::simt::ToFloat(acc) / static_cast<float>(end - begin))
+                           : opsgnn::simt::FromFloat<T>(0.0f);
     }
     if (shape.reduce == SPMM_CSR_REDUCE_SUM) {
         return acc;
     }
     return hasNan ? nanValue
-                  : (seen ? acc : FromFloat<T>(shape.emptyValue));
+                  : (seen ? acc : opsgnn::simt::FromFloat<T>(shape.emptyValue));
 }
 
 // ``I`` is int32 when every flattened offset fits int32 (chosen on the host)
@@ -150,8 +122,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPMM_CSR_THREADS) void SpmmCsrCompute(
     const I lhsRow = static_cast<I>(shape.lhsBatches) * static_cast<I>(shape.lhsFeatures);
     const I rhsRow = static_cast<I>(shape.rhsBatches) * static_cast<I>(shape.rhsFeatures);
     const I work = static_cast<I>(shape.rows) * batches * features;
-    for (I id = spmm_csr_detail::ThreadId<I>(); id < work;
-         id += spmm_csr_detail::ThreadStride<I>()) {
+    for (I id = opsgnn::simt::ThreadId<I>(); id < work;
+         id += opsgnn::simt::ThreadStride<I>()) {
         const I feature = id % features;
         const I rowBatch = id / features;
         const I batch = rowBatch % batches;

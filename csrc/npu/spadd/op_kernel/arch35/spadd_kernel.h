@@ -26,6 +26,7 @@
 #pragma once
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 #include "simt_api/device_atomic_functions.h"
 
 // The scalar helpers shared with arch22 need the SIMT callee annotation here.
@@ -33,23 +34,6 @@
 #include "../common/spadd_common.h"
 #include "../common/spadd_device.h"
 #include "spadd_tiling.h"
-
-namespace {
-
-// Global thread id and stride across every launched block. The parallel passes
-// are plain global thread-stride loops, so no per-block bookkeeping is needed.
-__simt_callee__ __aicore__ inline int64_t GlobalThreadId()
-{
-    return static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() +
-           AscendC::Simt::GetThreadIdx();
-}
-
-__simt_callee__ __aicore__ inline int64_t GlobalThreadStride()
-{
-    return static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
-}
-
-}  // namespace
 
 // Narrow both int64 COO sides to int32, reject a coordinate outside its matrix
 // and a row id that is not ascending, and replace a rejected coordinate with
@@ -59,8 +43,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void ConvertIndicesSimt(
     __gm__ const int64_t* colB, __gm__ int32_t* rowA32, __gm__ int32_t* colA32,
     __gm__ int32_t* rowB32, __gm__ int32_t* colB32, SpaddShape shape, __gm__ int32_t* error)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t e = tid; e < shape.nnzA; e += stride) {
         int64_t row = rowA[e];
         int64_t col = colA[e];
@@ -116,8 +100,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void BuildRowPtrSimt(
     __gm__ const int32_t* rows, __gm__ const int32_t* colInd, __gm__ int32_t* rowPtr,
     int32_t edges, int32_t rowsTotal, __gm__ int32_t* error)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < rowsTotal; row += stride) {
         rowPtr[row] = LowerBoundRow(rows, edges, static_cast<int32_t>(row));
     }
@@ -146,8 +130,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void CountRowsSimt(
     __gm__ const int32_t* rowPtrA, __gm__ const int32_t* colIndA, __gm__ const int32_t* rowPtrB,
     __gm__ const int32_t* colIndB, __gm__ int32_t* counts, int32_t numRows)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < numRows; row += stride) {
         counts[row] = CountUnionRow(rowPtrA, colIndA, rowPtrB, colIndB,
                                     static_cast<int32_t>(row));
@@ -161,8 +145,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void ScanLocalSimt(
     __gm__ const int32_t* counts, __gm__ int32_t* offsets, __gm__ int32_t* chunkSums,
     int32_t count, int32_t chunkSize, int32_t numChunks)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t chunk = tid; chunk < numChunks; chunk += stride) {
         const int64_t begin = chunk * chunkSize;
         const int64_t end = begin + chunkSize < count ? begin + chunkSize : count;
@@ -179,7 +163,7 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void ScanChunksSimt(
     __gm__ const int32_t* chunkSums, __gm__ int32_t* chunkPrefix, __gm__ int32_t* offsets,
     int32_t count, int32_t numChunks)
 {
-    if (GlobalThreadId() != 0) {
+    if (opsgnn::simt::ThreadId<int64_t>() != 0) {
         return;
     }
     int32_t running = 0;
@@ -196,8 +180,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void ScanAddSimt(
     __gm__ int32_t* offsets, __gm__ const int32_t* chunkPrefix, int32_t count, int32_t chunkSize,
     int32_t numChunks)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t chunk = tid; chunk < numChunks; chunk += stride) {
         const int32_t base = chunkPrefix[chunk];
         const int64_t begin = chunk * chunkSize;

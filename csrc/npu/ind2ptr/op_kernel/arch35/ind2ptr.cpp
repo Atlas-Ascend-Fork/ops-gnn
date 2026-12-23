@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "acl/acl.h"
 #include "kernel_operator.h"
 #include "common/aiv_launch_utils.h"
@@ -36,9 +37,9 @@ constexpr uint32_t IND2PTR_SIMT_THREADS = 256;
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ind2PtrSearchSimt(
     __gm__ const int64_t* ind, __gm__ int64_t* out, int64_t M, int64_t numel)
 {
-    const int64_t tid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() +
-        AscendC::Simt::GetThreadIdx();
-    const int64_t stride = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    const int64_t tid = blockIdx.x * blockDim.x +
+        threadIdx.x;
+    const int64_t stride = gridDim.x * blockDim.x;
     for (int64_t row = tid; row <= M; row += stride) {
         int64_t low = 0;
         int64_t high = numel;
@@ -57,17 +58,17 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ind2PtrSearchSimt(
 __attribute__((aiv)) __global__ __aicore__ void Ind2PtrSearchKernel(
     __gm__ const int64_t* ind, __gm__ int64_t* out, int64_t M, int64_t numel)
 {
-    AscendC::Simt::VF_CALL<Ind2PtrSearchSimt>(
-        AscendC::Simt::Dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
+    asc_vf_call<Ind2PtrSearchSimt>(
+        dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
 }
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ind2PtrBoundarySimt(
     __gm__ int64_t* ind, __gm__ int64_t* out, int64_t M, int64_t numel)
 {
-    const int64_t threadNum = AscendC::Simt::GetThreadNum();
-    const int64_t blockNum = AscendC::Simt::GetBlockNum();
+    const int64_t threadNum = blockDim.x;
+    const int64_t blockNum = gridDim.x;
     const int64_t globalThreadIdx =
-        AscendC::Simt::GetBlockIdx() * threadNum + AscendC::Simt::GetThreadIdx();
+        blockIdx.x * threadNum + threadIdx.x;
     const int64_t totalThreadNum = blockNum * threadNum;
 
     for (int64_t row = globalThreadIdx; row <= ind[0]; row += totalThreadNum) {
@@ -103,10 +104,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ind2PtrBoundarySimt(
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ind2PtrKernelSimt(__gm__ int64_t* ind, __gm__ int64_t* out,
                                                                 int64_t M, int64_t numel)
 {
-    const int64_t threadNum = AscendC::Simt::GetThreadNum();
-    const int64_t blockNum = AscendC::Simt::GetBlockNum();
+    const int64_t threadNum = blockDim.x;
+    const int64_t blockNum = gridDim.x;
     const int64_t globalThreadIdx =
-        AscendC::Simt::GetBlockIdx() * threadNum + AscendC::Simt::GetThreadIdx();
+        blockIdx.x * threadNum + threadIdx.x;
     const int64_t totalThreadNum = blockNum * threadNum;
 
     // Logical work indices are [0, numel]. Stride over all AIV SIMT threads when
@@ -133,11 +134,11 @@ __attribute__((aiv)) __global__ __aicore__ void Ind2PtrKernel(__gm__ int64_t* in
                                                               int64_t M, int64_t numel)
 {
     if (ParallelBoundary) {
-        AscendC::Simt::VF_CALL<Ind2PtrBoundarySimt>(
-            AscendC::Simt::Dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
+        asc_vf_call<Ind2PtrBoundarySimt>(
+            dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
     } else {
-        AscendC::Simt::VF_CALL<Ind2PtrKernelSimt>(
-            AscendC::Simt::Dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
+        asc_vf_call<Ind2PtrKernelSimt>(
+            dim3{IND2PTR_SIMT_THREADS}, ind, out, M, numel);
     }
 }
 

@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include "simt_api/asc_simt.h"
 #include "kernel_operator.h"
 
 namespace opsgnn {
@@ -34,18 +35,18 @@ __simt_callee__ __aicore__ inline void SubgraphCountHeavyRows(
     __gm__ I* col, __gm__ int32_t* map, __gm__ I* out_rowptr,
     uint32_t group, uint32_t lane, I begin, I end, bool heavy)
 {
-    uint32_t mask = Simt::WarpBallotSync(heavy);
+    uint32_t mask = asc_ballot(heavy);
     while (mask) {
         uint32_t owner = 0;
         while (!(mask & (1u << owner))) {
             ++owner;
         }
-        const I first = Simt::WarpShflSync(begin, owner);
-        const I last = Simt::WarpShflSync(end, owner);
+        const I first = asc_shfl(begin, owner);
+        const I last = asc_shfl(end, owner);
         I total = 0;
         for (I base = first; base < last; base += 32) {
             const I j = base + lane;
-            total += Simt::Popc(Simt::WarpBallotSync(j < last && map[col[j]] >= 0));
+            total += __popc(asc_ballot(j < last && map[col[j]] >= 0));
         }
         if (lane == 0) {
             out_rowptr[group + owner] = total;
@@ -90,7 +91,7 @@ __simt_callee__ __aicore__ inline void SubgraphStageCount(
         for (I base = begin; base < end; base += 32) {
             const I j = base + lane;
             const int keep = j < end && map[col[j]] >= 0;
-            total += Simt::Popc(Simt::WarpBallotSync(keep));
+            total += __popc(asc_ballot(keep));
         }
         if (lane == 0) {
             out_rowptr[i] = total;
@@ -116,7 +117,7 @@ __simt_callee__ __aicore__ inline void SubgraphStageChunkScan(
         }
         I inclusive = total;
         for (uint32_t offset = 1; offset < 32; offset *= 2) {
-            const I prev = Simt::WarpShflUpSync(inclusive, offset);
+            const I prev = asc_shfl_up(inclusive, offset);
             if (lane >= offset) {
                 inclusive += prev;
             }
@@ -148,7 +149,7 @@ __simt_callee__ __aicore__ inline void SubgraphStageTotalScan(
         const I value = i < chunks ? sums[i] : 0;
         I inclusive = value;
         for (uint32_t offset = 1; offset < 32; offset *= 2) {
-            const I prev = Simt::WarpShflUpSync(inclusive, offset);
+            const I prev = asc_shfl_up(inclusive, offset);
             if (tid >= offset) {
                 inclusive += prev;
             }
@@ -156,7 +157,7 @@ __simt_callee__ __aicore__ inline void SubgraphStageTotalScan(
         if (i < chunks) {
             sums[i] = total + inclusive - value;
         }
-        total += Simt::WarpShflSync(inclusive, 31);
+        total += asc_shfl(inclusive, 31);
     }
     if (tid == 0) {
         count[0] = total;
@@ -172,13 +173,13 @@ __simt_callee__ __aicore__ inline void SubgraphScatterWarpRange(
     for (I base = first; base < last; base += 32) {
         const I j = base + lane;
         const int32_t mapped = j < last ? map[col[j]] : -1;
-        const uint32_t mask = Simt::WarpBallotSync(mapped >= 0);
-        const uint32_t rank = Simt::Popc(mask & ((1u << lane) - 1));
+        const uint32_t mask = asc_ballot(mapped >= 0);
+        const uint32_t rank = __popc(mask & ((1u << lane) - 1));
         if (mapped >= 0) {
             out_col[destination + rank] = mapped;
             out_eid[destination + rank] = j;
         }
-        destination += Simt::Popc(mask);
+        destination += __popc(mask);
     }
 }
 
@@ -187,15 +188,15 @@ __simt_callee__ __aicore__ inline void SubgraphScatterHeavyRows(
     __gm__ I* col, __gm__ int32_t* map, __gm__ I* out_col, __gm__ I* out_eid,
     uint32_t lane, I begin, I end, I pos, bool heavy)
 {
-    uint32_t mask = Simt::WarpBallotSync(heavy);
+    uint32_t mask = asc_ballot(heavy);
     while (mask) {
         uint32_t owner = 0;
         while (!(mask & (1u << owner))) {
             ++owner;
         }
-        const I first = Simt::WarpShflSync(begin, owner);
-        const I last = Simt::WarpShflSync(end, owner);
-        const I destination = Simt::WarpShflSync(pos, owner);
+        const I first = asc_shfl(begin, owner);
+        const I last = asc_shfl(end, owner);
+        const I destination = asc_shfl(pos, owner);
         SubgraphScatterWarpRange(col, map, out_col, out_eid, first, last, destination, lane);
         mask &= mask - 1;
     }
@@ -250,7 +251,7 @@ __simt_callee__ __aicore__ inline void SubgraphStageScatter(
             pos = out_rowptr[i] + sums[i / 256];
             out_rowptr[i] = pos;
         }
-        pos = Simt::WarpShflSync(pos, 0);
+        pos = asc_shfl(pos, 0);
         const I u = nodes[i];
         SubgraphScatterWarpRange(col, map, out_col, out_eid, rowptr[u], rowptr[u + 1], pos, lane);
     }
@@ -263,8 +264,8 @@ __simt_vf__ __aicore__ void SubgraphStage(
     __gm__ I* sums, uint32_t n, uint32_t q, uint32_t stage,
     uint32_t core, uint32_t cores)
 {
-    const uint32_t tid = core * Simt::GetThreadNum() + Simt::GetThreadIdx();
-    const uint32_t stride = cores * Simt::GetThreadNum();
+    const uint32_t tid = core * blockDim.x + threadIdx.x;
+    const uint32_t stride = cores * blockDim.x;
     const bool thread_rows = stage >= 8;
     stage &= 7;
     if (stage == 0) {

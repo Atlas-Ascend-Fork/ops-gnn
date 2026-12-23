@@ -14,21 +14,11 @@
 #pragma once
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 #include "simt_api/device_atomic_functions.h"
 #include "spspmm_tiling.h"
 
 namespace {
-
-__simt_callee__ __aicore__ inline int64_t GlobalThreadId()
-{
-    return static_cast<int64_t>(AscendC::Simt::GetBlockIdx()) * AscendC::Simt::GetThreadNum() +
-           AscendC::Simt::GetThreadIdx();
-}
-
-__simt_callee__ __aicore__ inline int64_t GlobalThreadStride()
-{
-    return static_cast<int64_t>(AscendC::Simt::GetBlockNum()) * AscendC::Simt::GetThreadNum();
-}
 
 // The public COO indices are int64 and may be out of range; every kernel sees the
 // narrowed copy, and an invalid entry is reported through ``error`` and replaced
@@ -40,8 +30,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ConvertIndicesSim
     __gm__ int32_t* rowB32, __gm__ int32_t* colB32,
     SpspmmShape shape, __gm__ int32_t* error)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t e = tid; e < shape.nnzA; e += stride) {
         int64_t row = rowA[e];
         int64_t col = colA[e];
@@ -77,8 +67,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void HistogramSimt(
     __gm__ const int32_t* rows, __gm__ int32_t* counts, int32_t edges, int32_t limit,
     __gm__ int32_t* error)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t e = tid; e < edges; e += stride) {
         const int32_t row = rows[e];
         if (row < 0 || row >= limit) {
@@ -95,8 +85,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ValidateRowsSimt(
     __gm__ const int32_t* rowPtr, __gm__ const int32_t* colInd, int32_t rows, int32_t nnz,
     __gm__ int32_t* error)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < rows; row += stride) {
         const int32_t begin = rowPtr[row];
         const int32_t end = rowPtr[row + 1];
@@ -120,8 +110,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ScanLocalSimt(
     __gm__ const CountT* counts, __gm__ OffsetT* offsets, __gm__ OffsetT* chunkSums,
     int32_t count, int32_t chunkSize, int32_t numChunks)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t chunk = tid; chunk < numChunks; chunk += stride) {
         const int64_t begin = chunk * chunkSize;
         const int64_t end = begin + chunkSize < count ? begin + chunkSize : count;
@@ -139,7 +129,7 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ScanChunksSimt(
     __gm__ const OffsetT* chunkSums, __gm__ OffsetT* chunkPrefix, __gm__ OffsetT* offsets,
     int32_t count, int32_t numChunks)
 {
-    if (GlobalThreadId() != 0) {
+    if (opsgnn::simt::ThreadId<int64_t>() != 0) {
         return;
     }
     OffsetT running = 0;
@@ -157,8 +147,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ScanAddSimt(
     __gm__ OffsetT* offsets, __gm__ const OffsetT* chunkPrefix,
     int32_t count, int32_t chunkSize, int32_t numChunks)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t chunk = tid; chunk < numChunks; chunk += stride) {
         const int64_t begin = chunk * chunkSize;
         const int64_t end = begin + chunkSize < count ? begin + chunkSize : count;
@@ -176,8 +166,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ProductCountSimt(
     __gm__ const int32_t* rowPtrA, __gm__ const int32_t* colIndA,
     __gm__ const int32_t* rowPtrB, __gm__ int64_t* counts, SpspmmShape shape)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < shape.m; row += stride) {
         const int32_t begin = rowPtrA[row];
         const int32_t end = rowPtrA[row + 1];
@@ -252,8 +242,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void ComputeSimt(
     __gm__ int32_t* candidateCols, __gm__ T* candidateVals, __gm__ int32_t* uniqueCounts,
     __gm__ int32_t* error, int32_t numRows)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < numRows; row += stride) {
         const int32_t begin = rowPtrA[row];
         const int32_t end = rowPtrA[row + 1];
@@ -294,8 +284,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPSSPMM_THREADS) void CopySimt(
     __gm__ const int64_t* rowPtrC, __gm__ int64_t* indexC, __gm__ T* valueC,
     int64_t total, SpspmmShape shape)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < shape.m; row += stride) {
         const int32_t count = uniqueCounts[row];
         if (count <= 0) {

@@ -14,6 +14,8 @@
 // See the repository-root LICENSE for the complete BSD license.
 #pragma once
 
+#include "simt_api/asc_simt.h"
+
 namespace opsgnn {
 namespace KnnCpuOrder {
 
@@ -39,8 +41,8 @@ template <typename T, int DType>
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void InitTreeSimt(
     __gm__ T* x, __gm__ int64_t* ptr_x, __gm__ int64_t* tree,
     __gm__ float* bounds, int64_t n, int64_t f, int64_t batches) {
-    const int64_t tid = AscendC::Simt::GetBlockIdx() * 256 + AscendC::Simt::GetThreadIdx();
-    const int64_t stride = AscendC::Simt::GetBlockNum() * 256;
+    const int64_t tid = blockIdx.x * 256 + threadIdx.x;
+    const int64_t stride = gridDim.x * 256;
     __gm__ int64_t* permutation = tree + 2 * n * NODE_WIDTH;
     for (int64_t i = tid; i < n; i += stride) permutation[i] = i;
     const int64_t bf = DType == 1 ? 1 : f;
@@ -90,7 +92,7 @@ __simt_callee__ __aicore__ inline void CooperativeRange(
     __gm__ T* x, __gm__ int64_t* permutation, int64_t start,
     int64_t end, int64_t f, int64_t feature, __ubuf__ float* scratch,
     float& low, float& high) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     const int64_t chunk = (end - start + 255) / 256;
     const int64_t first = start + tid * chunk;
     const int64_t last = first + chunk < end ? first + chunk : end;
@@ -126,7 +128,7 @@ __simt_callee__ __aicore__ inline int64_t CountLeftPartition(
     __gm__ T* x, __gm__ int64_t* permutation, int64_t first,
     int64_t last, int64_t f, int64_t feature, float cut, bool inclusive,
     __ubuf__ int64_t* scratch) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     int64_t total = 0;
     for (int64_t i = first; i < last; ++i) {
         const float v = Read<T, DType>(x[permutation[i] * f + feature]);
@@ -149,7 +151,7 @@ __simt_callee__ __aicore__ inline void PartitionOffsets(
     __gm__ T* x, __gm__ int64_t* permutation, int64_t first,
     int64_t last, int64_t f, int64_t feature, float cut, bool inclusive,
     int64_t boundary, __ubuf__ int64_t* scratch, int64_t& lp, int64_t& rp) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     int64_t lcount = 0;
     int64_t rcount = 0;
     for (int64_t i = first; i < last; ++i) {
@@ -181,7 +183,7 @@ __simt_callee__ __aicore__ inline int64_t CooperativePartition(
     int64_t end, int64_t f, int64_t feature, float cut, bool inclusive,
     __ubuf__ int64_t* scratch, __gm__ int64_t* left_wrong,
     __gm__ int64_t* right_wrong) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     const int64_t chunk = (end - start + 255) / 256;
     const int64_t first = start + tid * chunk;
     const int64_t last = first + chunk < end ? first + chunk : end;
@@ -294,7 +296,7 @@ __simt_callee__ __aicore__ inline void FinalizeChildren(
     __gm__ T* x, __gm__ int64_t* tree, __gm__ float* bounds,
     int64_t n, int64_t f, int64_t node, int64_t middle, int64_t a,
     const Split& split, __ubuf__ float* values) {
-    const int64_t tid = Cooperative ? AscendC::Simt::GetThreadIdx() : 0;
+    const int64_t tid = Cooperative ? threadIdx.x : 0;
     const int64_t stride = Cooperative ? 256 : 1;
     const int64_t bf = DType == 1 ? 1 : f;
     const int64_t width = 2 * bf + 2;
@@ -334,7 +336,7 @@ __simt_callee__ __aicore__ inline void CooperativeNode(
     int64_t n, int64_t f, int64_t node, int64_t& next,
     __ubuf__ int64_t* scratch, __gm__ int64_t* left_wrong,
     __gm__ int64_t* right_wrong) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     const int64_t bf = DType == 1 ? 1 : f;
     const int64_t width = 2 * bf + 2;
     __gm__ int64_t* permutation = tree + 2 * n * NODE_WIDTH;
@@ -426,7 +428,7 @@ __simt_callee__ __aicore__ inline void BuildBatchTree(
     __gm__ T* x, __gm__ int64_t* ptr_x, __gm__ int64_t* tree,
     __gm__ float* bounds, __ubuf__ int64_t* scratch,
     int64_t n, int64_t f, int64_t batches, int64_t batch) {
-    const int64_t tid = AscendC::Simt::GetThreadIdx();
+    const int64_t tid = threadIdx.x;
     const int64_t bf = DType == 1 ? 1 : f;
     const int64_t start = batches > 1 ? ptr_x[batch] : 0;
     const int64_t end = batches > 1 ? ptr_x[batch + 1] : n;
@@ -477,8 +479,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void BuildTreeSimt(
     __gm__ T* x, __gm__ int64_t* ptr_x, __gm__ int64_t* tree,
     __gm__ float* bounds, __ubuf__ int64_t* scratch,
     int64_t n, int64_t f, int64_t batches) {
-    for (int64_t batch = AscendC::Simt::GetBlockIdx(); batch < batches;
-         batch += AscendC::Simt::GetBlockNum()) {
+    for (int64_t batch = blockIdx.x; batch < batches;
+         batch += gridDim.x) {
         BuildBatchTree<T, DType>(x, ptr_x, tree, bounds, scratch, n, f, batches, batch);
     }
 }
@@ -514,8 +516,8 @@ template <typename T, int DType>
 __attribute__((aiv)) __global__ __aicore__ void InitTreeKernel(
     __gm__ T* x, __gm__ int64_t* ptr_x, __gm__ int64_t* tree,
     __gm__ float* bounds, int64_t n, int64_t f, int64_t batches) {
-    AscendC::Simt::VF_CALL<InitTreeSimt<T, DType>>(
-        AscendC::Simt::Dim3(256), x, ptr_x, tree, bounds, n, f, batches);
+    asc_vf_call<InitTreeSimt<T, DType>>(
+        dim3(256), x, ptr_x, tree, bounds, n, f, batches);
 }
 
 template <typename T, int DType>
@@ -526,8 +528,8 @@ __attribute__((aiv)) __global__ __aicore__ void BuildTreeKernel(
     AscendC::TBuf<AscendC::QuePosition::VECCALC> shared;
     pipe.InitBuffer(shared, 8192);
     auto local = shared.Get<int64_t>();
-    AscendC::Simt::VF_CALL<BuildTreeSimt<T, DType>>(
-        AscendC::Simt::Dim3(256), x, ptr_x, tree, bounds,
+    asc_vf_call<BuildTreeSimt<T, DType>>(
+        dim3(256), x, ptr_x, tree, bounds,
         (__ubuf__ int64_t*)local.GetPhyAddr(), n, f, batches);
 }
 

@@ -227,7 +227,7 @@ A lane group cooperates on one point:
 | 32, other dtypes | 4 | 8 | 256 |
 | 64 | 4 | 16 | 256 |
 
-Each lane caches its assigned `origin/size/reciprocal/stride` outside the point loop, computes a local `uint64` sum inside the loop, and uses `WarpShflDownSync` for reduction. Lane 0 writes the result.
+Each lane caches its assigned `origin/size/reciprocal/stride` outside the point loop, computes a local `uint64` sum inside the loop, and uses `asc_shfl_down` for reduction. Lane 0 writes the result.
 
 For integer D=16 inputs with positive power-of-two `size[d]` in every dimension, an exact reciprocal-multiplication fast path is used. It still performs CPU-compatible subtraction in the input dtype. This reduces FMA correction work for the task's `size=8` cases.
 
@@ -300,10 +300,10 @@ There is no custom workspace. The Host allocates the final output. ATen temporar
 
 | Step | API/mechanism | Purpose |
 | --- | --- | --- |
-| SIMT invocation | `AscendC::Simt::VF_CALL` | Launch a vector function from an AIV Kernel |
+| SIMT invocation | `asc_vf_call` | Launch a vector function from an AIV Kernel |
 | Thread indexing | `GetBlockIdx/GetBlockNum/GetThreadIdx/GetThreadNum` | Grid-stride work assignment |
-| Division correction | `AscendC::Simt::Fma` | Remainder correction near integer boundaries |
-| Lane reduction | `WarpShflDownSync` | Reduction of wide-path partial sums |
+| Division correction | `fmaf` | Remainder correction near integer boundaries |
+| Lane reduction | `asc_shfl_down` | Reduction of wide-path partial sums |
 | Asynchronous launch | `<<<cores, nullptr, stream>>>` | Submit work on the current NPU stream |
 
 ## Determinism and concurrency safety

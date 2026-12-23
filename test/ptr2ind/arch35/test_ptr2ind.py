@@ -36,3 +36,14 @@ def test_ptr2ind_basic():
     expected = torch.tensor([1, 1, 2], dtype=torch.int64, device="npu")
     assert out.device.type == "npu"
     torch.testing.assert_close(out.cpu(), expected.cpu())
+
+
+@pytest.mark.parametrize("num_rows", [3, 257, 1025])
+def test_ind2ptr_roundtrip(num_rows):
+    counts = torch.arange(num_rows, dtype=torch.int64) % 5
+    indices = torch.arange(num_rows).repeat_interleave(counts)
+    expected = torch.cat((torch.zeros(1, dtype=torch.int64), counts.cumsum(0)))
+    pointers = ops_gnn.ind2ptr(indices.npu(), num_rows)
+    torch.testing.assert_close(pointers.cpu(), expected, rtol=0, atol=0)
+    restored = ops_gnn.ptr2ind(pointers, indices.numel())
+    torch.testing.assert_close(restored.cpu(), indices, rtol=0, atol=0)

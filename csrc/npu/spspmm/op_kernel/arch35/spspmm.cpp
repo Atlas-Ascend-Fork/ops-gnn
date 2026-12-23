@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+#include "simt_api/asc_simt.h"
 #include "spspmm_kernel.h"
 
 #include "../common/spspmm_common.h"
@@ -26,7 +27,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmConvertKernel(
     __gm__ const int64_t* colB, __gm__ int32_t* rowA32, __gm__ int32_t* colA32,
     __gm__ int32_t* rowB32, __gm__ int32_t* colB32, SpspmmShape shape, __gm__ int32_t* error)
 {
-    AscendC::Simt::VF_CALL<ConvertIndicesSimt>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, rowA, colA, rowB,
+    asc_vf_call<ConvertIndicesSimt>(dim3{SPSSPMM_THREADS}, rowA, colA, rowB,
                                                colB, rowA32, colA32, rowB32, colB32, shape, error);
 }
 
@@ -34,7 +35,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmHistogramKernel(
     __gm__ const int32_t* rows, __gm__ int32_t* counts, int32_t edges, int32_t limit,
     __gm__ int32_t* error)
 {
-    AscendC::Simt::VF_CALL<HistogramSimt>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, rows, counts, edges,
+    asc_vf_call<HistogramSimt>(dim3{SPSSPMM_THREADS}, rows, counts, edges,
                                           limit, error);
 }
 
@@ -42,7 +43,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmValidateKernel(
     __gm__ const int32_t* rowPtr, __gm__ const int32_t* colInd, int32_t rows, int32_t nnz,
     __gm__ int32_t* error)
 {
-    AscendC::Simt::VF_CALL<ValidateRowsSimt>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, rowPtr, colInd,
+    asc_vf_call<ValidateRowsSimt>(dim3{SPSSPMM_THREADS}, rowPtr, colInd,
                                              rows, nnz, error);
 }
 
@@ -51,8 +52,8 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmScanLocalKernel(
     __gm__ const CountT* counts, __gm__ OffsetT* offsets, __gm__ OffsetT* chunkSums,
     int32_t count, int32_t chunkSize, int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanLocalSimt<CountT, OffsetT>>(
-        AscendC::Simt::Dim3{SPSSPMM_THREADS}, counts, offsets, chunkSums, count, chunkSize,
+    asc_vf_call<ScanLocalSimt<CountT, OffsetT>>(
+        dim3{SPSSPMM_THREADS}, counts, offsets, chunkSums, count, chunkSize,
         numChunks);
 }
 
@@ -61,7 +62,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmScanChunksKernel(
     __gm__ const OffsetT* chunkSums, __gm__ OffsetT* chunkPrefix, __gm__ OffsetT* offsets,
     int32_t count, int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanChunksSimt<OffsetT>>(AscendC::Simt::Dim3{SPSSPMM_THREADS},
+    asc_vf_call<ScanChunksSimt<OffsetT>>(dim3{SPSSPMM_THREADS},
                                                     chunkSums, chunkPrefix, offsets, count, numChunks);
 }
 
@@ -70,7 +71,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmScanAddKernel(
     __gm__ OffsetT* offsets, __gm__ const OffsetT* chunkPrefix, int32_t count, int32_t chunkSize,
     int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanAddSimt<OffsetT>>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, offsets,
+    asc_vf_call<ScanAddSimt<OffsetT>>(dim3{SPSSPMM_THREADS}, offsets,
                                                  chunkPrefix, count, chunkSize, numChunks);
 }
 
@@ -78,7 +79,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmProductCountKernel(
     __gm__ const int32_t* rowPtrA, __gm__ const int32_t* colIndA, __gm__ const int32_t* rowPtrB,
     __gm__ int64_t* counts, SpspmmShape shape)
 {
-    AscendC::Simt::VF_CALL<ProductCountSimt>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, rowPtrA, colIndA,
+    asc_vf_call<ProductCountSimt>(dim3{SPSSPMM_THREADS}, rowPtrA, colIndA,
                                              rowPtrB, counts, shape);
 }
 
@@ -90,7 +91,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmComputeKernel(
     __gm__ T* candidateVals, __gm__ int32_t* uniqueCounts, __gm__ int32_t* error,
     SpspmmShape shape)
 {
-    AscendC::Simt::VF_CALL<ComputeSimt<T>>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, rowPtrA, colIndA,
+    asc_vf_call<ComputeSimt<T>>(dim3{SPSSPMM_THREADS}, rowPtrA, colIndA,
                                            valA, rowPtrB, colIndB, valB, cursors, productOffsets,
                                            candidateCols, candidateVals, uniqueCounts, error,
                                            shape.m);
@@ -103,7 +104,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpspmmCopyKernel(
     __gm__ const int64_t* rowPtrC, __gm__ int64_t* indexC, __gm__ T* valueC, int64_t total,
     SpspmmShape shape)
 {
-    AscendC::Simt::VF_CALL<CopySimt<T>>(AscendC::Simt::Dim3{SPSSPMM_THREADS}, productOffsets,
+    asc_vf_call<CopySimt<T>>(dim3{SPSSPMM_THREADS}, productOffsets,
                                         candidateCols, candidateVals, uniqueCounts, rowPtrC, indexC,
                                         valueC, total, shape);
 }

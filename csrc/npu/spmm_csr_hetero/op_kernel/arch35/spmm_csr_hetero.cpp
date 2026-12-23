@@ -9,6 +9,7 @@
  */
 // arch35 (Ascend 950) compilation unit of SpMMCsrHetero: the typed device entry
 // points and the ``<<<>>>`` launches the Host schedules on the current stream.
+#include "simt_api/asc_simt.h"
 #include "spmm_csr_hetero_kernel.h"
 
 namespace {
@@ -19,8 +20,8 @@ __attribute__((aiv)) __global__ __aicore__ void SpmmCsrHeteroKernel(
     __gm__ const I* dstPtr, __gm__ const I* nodePtr, __gm__ const I* relSrcType,
     __gm__ const T* lhs, __gm__ const T* rhs, __gm__ T* out, opsgnn::SpmmCsrHeteroTiling tiling)
 {
-    AscendC::Simt::VF_CALL<opsgnn::SpmmCsrHeteroCompute<T, I>>(
-        AscendC::Simt::Dim3{opsgnn::spmm_csr_hetero_detail::HETERO_THREADS},
+    asc_vf_call<opsgnn::SpmmCsrHeteroCompute<T, I>>(
+        dim3{opsgnn::spmm_csr_hetero_detail::HETERO_THREADS},
         indptr, indices, relPtr, dstPtr, nodePtr, relSrcType, lhs, rhs, out, tiling);
 }
 

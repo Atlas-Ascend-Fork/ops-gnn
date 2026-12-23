@@ -12,6 +12,7 @@
 // them; keeping the two device headers separate holds each file below the
 // 500-line file limit.
 #pragma once
+#include "common/simt_utils.h"
 #include "../common/spadd_common.h"
 #include "spadd_tiling.h"
 
@@ -39,8 +40,8 @@ __simt_vf__ __aicore__ __launch_bounds__(SPADD_THREADS) void MergeRowsSimt(
     __gm__ const int32_t* rowPtrOut, __gm__ int64_t* indexC, __gm__ T* valueC, int32_t numRows,
     int32_t total, float alpha)
 {
-    const int64_t tid = GlobalThreadId();
-    const int64_t stride = GlobalThreadStride();
+    const int64_t tid = opsgnn::simt::ThreadId<int64_t>();
+    const int64_t stride = opsgnn::simt::ThreadStride<int64_t>();
     for (int64_t row = tid; row < numRows; row += stride) {
         int32_t i = rowPtrA[row];
         const int32_t iEnd = rowPtrA[row + 1];

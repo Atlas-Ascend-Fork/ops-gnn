@@ -36,10 +36,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCsrGetRowNnzThreads) void CountSimt(
     __gm__ const IdxT* indptr, __gm__ const IdxT* rows, __gm__ IdxT* out, uint32_t count,
     uint32_t numRows)
 {
-    const int64_t threadNum = Simt::GetThreadNum();
-    const int64_t blockNum = Simt::GetBlockNum();
-    const int64_t global = static_cast<int64_t>(Simt::GetBlockIdx()) * threadNum +
-                           static_cast<int64_t>(Simt::GetThreadIdx());
+    const int64_t threadNum = blockDim.x;
+    const int64_t blockNum = gridDim.x;
+    const int64_t global = static_cast<int64_t>(blockIdx.x) * threadNum +
+                           static_cast<int64_t>(threadIdx.x);
     const int64_t stride = blockNum * threadNum;
 
     for (int64_t query = global; query < static_cast<int64_t>(count); query += stride) {
@@ -58,7 +58,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrGetRowNnzKernel(
     __gm__ const IdxT* indptr, __gm__ const IdxT* rows, __gm__ IdxT* out, uint32_t count,
     uint32_t numRows)
 {
-    Simt::VF_CALL<CountSimt<IdxT>>(Simt::Dim3{kCsrGetRowNnzThreads}, indptr, rows, out, count,
+    asc_vf_call<CountSimt<IdxT>>(dim3{kCsrGetRowNnzThreads}, indptr, rows, out, count,
                                    numRows);
 }
 

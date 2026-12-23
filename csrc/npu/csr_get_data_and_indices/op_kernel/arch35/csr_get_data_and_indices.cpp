@@ -27,6 +27,7 @@
 
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 
 #if defined(__CCE_AICORE__) && __CCE_AICORE__ != 310
 #error "arch35/csr_get_data_and_indices.cpp must be compiled for dav-3510 (Ascend 950)"
@@ -43,46 +44,12 @@ constexpr uint32_t kCsrGetDataAndIndicesThreads = opsgnn::CSR_GET_DATA_AND_INDIC
 
 // Query stripe [begin, end) of one lane. The stripes tile the query list in lane
 // order, which is what makes the per-lane sums scannable.
-struct LaneStripe {
-    uint32_t begin = 0;
-    uint32_t end = 0;
-};
 
 // Lanes of the grid. The lane ids are contiguous over the blocks, so the stripes
 // they derive tile the query list exactly.
 __simt_callee__ __aicore__ inline uint32_t LanesOfGrid()
 {
-    return static_cast<uint32_t>(Simt::GetBlockNum()) * kCsrGetDataAndIndicesThreads;
-}
-
-__simt_callee__ __aicore__ inline LaneStripe StripeOf(uint32_t lane, uint32_t lanes,
-                                                      uint32_t count)
-{
-    LaneStripe stripe;
-    if (lanes == 0) {
-        // No lane of the grid can own work; the whole query list stays unassigned.
-        stripe.begin = count;
-        stripe.end = count;
-        return stripe;
-    }
-    const uint64_t perLane = (static_cast<uint64_t>(count) + lanes - 1) / lanes;
-    const uint64_t laneBegin = static_cast<uint64_t>(lane) * perLane;
-    stripe.begin = laneBegin < count ? static_cast<uint32_t>(laneBegin) : count;
-    const uint64_t laneEnd = laneBegin + perLane;
-    stripe.end = laneEnd < count ? static_cast<uint32_t>(laneEnd) : count;
-    return stripe;
-}
-
-// Whether this thread owns a lane, and which lane it is. The lane ids stay
-// contiguous over the grid, which the query stripes and the scan rely on.
-__simt_callee__ __aicore__ inline bool LaneOfGrid(uint32_t& lane)
-{
-    const uint32_t thread = Simt::GetThreadIdx();
-    if (thread >= kCsrGetDataAndIndicesThreads) {
-        return false;
-    }
-    lane = Simt::GetBlockIdx() * kCsrGetDataAndIndicesThreads + thread;
-    return true;
+    return static_cast<uint32_t>(gridDim.x) * kCsrGetDataAndIndicesThreads;
 }
 
 // Pass 1: match count of every query plus this lane's sum. The second half of
@@ -97,10 +64,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCsrGetDataAndIndicesVfThreads) void CountSi
     uint32_t numRows, uint32_t rowStride, uint32_t colStride)
 {
     uint32_t lane = 0;
-    if (!LaneOfGrid(lane)) {
+    if (!opsgnn::simt::LaneOfGrid<kCsrGetDataAndIndicesThreads>(lane)) {
         return;
     }
-    const LaneStripe stripe = StripeOf(lane, LanesOfGrid(), count);
+    const opsgnn::simt::LaneStripe stripe = opsgnn::simt::StripeOf(lane, LanesOfGrid(), count);
     __gm__ int64_t* queryOffsets = lengths + count;
     int64_t sum = 0;
     for (uint32_t i = stripe.begin; i < stripe.end; ++i) {
@@ -132,7 +99,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCsrGetDataAndIndicesVfThreads) void BasesSi
 {
     // One lane of one AIV owns the scan: the bases must be written in lane order,
     // and a second block would rewrite the same slots while the first one walks.
-    if (Simt::GetBlockIdx() != 0 || Simt::GetThreadIdx() != 0) {
+    if (blockIdx.x != 0 || threadIdx.x != 0) {
         return;
     }
     int64_t running = 0;
@@ -187,10 +154,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCsrGetDataAndIndicesVfThreads) void CopySim
         return;
     }
     uint32_t lane = 0;
-    if (!LaneOfGrid(lane)) {
+    if (!opsgnn::simt::LaneOfGrid<kCsrGetDataAndIndicesThreads>(lane)) {
         return;
     }
-    const LaneStripe stripe = StripeOf(lane, LanesOfGrid(), count);
+    const opsgnn::simt::LaneStripe stripe = opsgnn::simt::StripeOf(lane, LanesOfGrid(), count);
     if (stripe.begin >= stripe.end) {
         return;
     }
@@ -211,7 +178,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrGetDataAndIndicesCountKernel(
     __gm__ const IdxT* cols, __gm__ int64_t* lengths, __gm__ int64_t* laneSums, uint32_t count,
     uint32_t numRows, uint32_t rowStride, uint32_t colStride)
 {
-    Simt::VF_CALL<CountSimt<IdxT>>(Simt::Dim3{kCsrGetDataAndIndicesVfThreads}, indptr, indices,
+    asc_vf_call<CountSimt<IdxT>>(dim3{kCsrGetDataAndIndicesVfThreads}, indptr, indices,
                                    rows, cols, lengths, laneSums, count, numRows, rowStride,
                                    colStride);
 }
@@ -220,7 +187,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrGetDataAndIndicesBasesKernel(
     __gm__ const int64_t* laneSums, __gm__ int64_t* laneBases, __gm__ int64_t* total,
     uint32_t lanes)
 {
-    Simt::VF_CALL<BasesSimt>(Simt::Dim3{kCsrGetDataAndIndicesVfThreads}, laneSums, laneBases,
+    asc_vf_call<BasesSimt>(dim3{kCsrGetDataAndIndicesVfThreads}, laneSums, laneBases,
                              total, lanes);
 }
 
@@ -232,7 +199,7 @@ __attribute__((aiv)) __global__ __aicore__ void CsrGetDataAndIndicesCopyKernel(
     uint32_t numRows, uint32_t rowStride, uint32_t colStride, uint32_t hasData,
     uint32_t outElems)
 {
-    Simt::VF_CALL<CopySimt<IdxT, ValT>>(Simt::Dim3{kCsrGetDataAndIndicesVfThreads}, indptr,
+    asc_vf_call<CopySimt<IdxT, ValT>>(dim3{kCsrGetDataAndIndicesVfThreads}, indptr,
                                         indices, rows, cols, lengths, laneBases, data, outEdge,
                                         outValue, count, numRows, rowStride, colStride, hasData,
                                         outElems);

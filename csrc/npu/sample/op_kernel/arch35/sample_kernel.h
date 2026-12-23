@@ -15,6 +15,7 @@
 // values for the same input and seed.
 
 #include "kernel_operator.h"
+#include "simt_api/asc_simt.h"
 
 namespace opsgnn {
 
@@ -35,8 +36,8 @@ __simt_vf__ __aicore__ inline void SampleStage(
     uint32_t num_neighbors, uint32_t has_subset, uint32_t seed,
     uint32_t core, uint32_t cores)
 {
-    const uint32_t tid = core * Simt::GetThreadNum() + Simt::GetThreadIdx();
-    const uint32_t stride = cores * Simt::GetThreadNum();
+    const uint32_t tid = core * blockDim.x + threadIdx.x;
+    const uint32_t stride = cores * blockDim.x;
     const uint64_t total = static_cast<uint64_t>(num_rows) * num_neighbors;
     for (uint64_t idx = tid; idx < total; idx += stride) {
         const uint32_t row = static_cast<uint32_t>(idx / num_neighbors);

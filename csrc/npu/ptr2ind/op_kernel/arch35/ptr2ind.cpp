@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "acl/acl.h"
 #include "kernel_operator.h"
 #include "common/aiv_launch_utils.h"
@@ -21,10 +22,10 @@ template <bool OutputMajor>
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void Ptr2IndKernelSimt(__gm__ int64_t* ptr, __gm__ int64_t* out,
                                                                 int64_t numRows, int64_t numEdges)
 {
-    const int64_t threadNum = AscendC::Simt::GetThreadNum();
-    const int64_t blockNum = AscendC::Simt::GetBlockNum();
+    const int64_t threadNum = blockDim.x;
+    const int64_t blockNum = gridDim.x;
     const int64_t globalThreadIdx =
-        AscendC::Simt::GetBlockIdx() * threadNum + AscendC::Simt::GetThreadIdx();
+        blockIdx.x * threadNum + threadIdx.x;
     const int64_t totalThreadNum = blockNum * threadNum;
 
     if constexpr (OutputMajor) {
@@ -66,7 +67,7 @@ template <bool OutputMajor>
 __attribute__((aiv)) __global__ __aicore__ void Ptr2IndKernel(__gm__ int64_t* ptr, __gm__ int64_t* out,
                                                               int64_t numRows, int64_t numEdges)
 {
-    AscendC::Simt::VF_CALL<Ptr2IndKernelSimt<OutputMajor>>(AscendC::Simt::Dim3{PTR2IND_SIMT_THREADS}, ptr, out,
+    asc_vf_call<Ptr2IndKernelSimt<OutputMajor>>(dim3{PTR2IND_SIMT_THREADS}, ptr, out,
                                               numRows, numEdges);
 }
 

@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "radius.h"
 #include <cmath>
 #include "kernel_operator.h"
@@ -302,18 +303,18 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(1024) void RadiusKernelSimt(
     tiling.use_grid = tiling_gm->use_grid;
     tiling.unique_cells = tiling_gm->unique_cells;
     tiling.config_ptr = tiling_gm->config_ptr;
-    // NOTE: the old grid-stride mapping q = blockIdx*threadNum + threadIdxInBlock
+    // NOTE: the old grid-stride mapping q = blockIdxValue*threadNum + threadIdxInBlock
     // with totalThreadNum = blockNum*threadNum only uses the first m threads,
     // i.e. the first m/threadNum blocks. For m=8192, threadNum=1024 that is 8 of
     // 56 AIV blocks -> 7/8 of the machine idle (measured: 4226us kernel with 56
     // blocks where only 8 did work). We instead spread queries across ALL blocks:
     // block b owns a contiguous chunk [b*queriesPerBlock, ...), threads stride
     // within that chunk. Every AIV core now participates.
-    const int64_t blockIdx = static_cast<int64_t>(AscendC::Simt::GetBlockIdx());
+    const int64_t blockIdxValue = static_cast<int64_t>(blockIdx.x);
     const int64_t threadIdxInBlock =
-        static_cast<int64_t>(AscendC::Simt::GetThreadIdx());
-    const int64_t threadNum = static_cast<int64_t>(AscendC::Simt::GetThreadNum());
-    const int64_t blockNum = static_cast<int64_t>(AscendC::Simt::GetBlockNum());
+        static_cast<int64_t>(threadIdx.x);
+    const int64_t threadNum = static_cast<int64_t>(blockDim.x);
+    const int64_t blockNum = static_cast<int64_t>(gridDim.x);
     const int64_t maxNeighbors = tiling.max_num_neighbors;
 
     // Each block processes a contiguous range of queries so that all launched
@@ -322,7 +323,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(1024) void RadiusKernelSimt(
     // prove non-zero; a launched kernel always has >= 1 block).
     const int64_t safeBlockNum = (blockNum > 0) ? blockNum : 1;
     const int64_t queriesPerBlock = (tiling.m + safeBlockNum - 1) / safeBlockNum;
-    int64_t qStart = blockIdx * queriesPerBlock;
+    int64_t qStart = blockIdxValue * queriesPerBlock;
     int64_t qEnd = qStart + queriesPerBlock;
     if (qEnd > tiling.m) qEnd = tiling.m;
 
@@ -358,8 +359,8 @@ __attribute__((aiv)) __global__ __aicore__ void RadiusKernel(
     __gm__ int64_t* out_row1, __gm__ uint8_t* config_ptr,
     __gm__ uint8_t* tiling_ptr)
 {
-    AscendC::Simt::VF_CALL<RadiusKernelSimt<T, DType>>(
-        AscendC::Simt::Dim3{1024}, x, y, ptr_x, ptr_y, unique_cell_ids,
+    asc_vf_call<RadiusKernelSimt<T, DType>>(
+        dim3{1024}, x, y, ptr_x, ptr_y, unique_cell_ids,
         cell_offsets, reordered_x, reordered_orig_idx, counts,
         out_row1, config_ptr, tiling_ptr);
 }

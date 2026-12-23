@@ -63,19 +63,19 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCountThreads) void CountSimt(
     __gm__ const IdT* rows, __ubuf__ uint32_t* hist, __gm__ uint32_t* counts,
     __gm__ uint32_t* reduces, __gm__ const uint32_t* rowSplit, int64_t nnz)
 {
-    const uint32_t block = Simt::GetBlockIdx();
+    const uint32_t block = blockIdx.x;
     const uint32_t rowBegin = rowSplit[block];
     const uint32_t rowEnd = rowSplit[block + 1];
     if (rowBegin >= rowEnd) {
         // Empty range: the padded split makes this uniform across the block.
-        if (Simt::GetThreadIdx() == 0) {
+        if (threadIdx.x == 0) {
             PublishEmptyReduction(reduces, block);
         }
         return;
     }
 
-    const uint32_t thread = Simt::GetThreadIdx();
-    const uint32_t threads = Simt::GetThreadNum();
+    const uint32_t thread = threadIdx.x;
+    const uint32_t threads = blockDim.x;
     const uint32_t localRows = rowEnd - rowBegin;
     for (uint32_t i = thread; i < localRows; i += threads) {
         hist[i] = 0;
@@ -96,7 +96,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCountThreads) void CountSimt(
     for (uint32_t i = thread; i < localRows; i += threads) {
         counts[rowBegin + i] = hist[i];
     }
-    if (Simt::GetThreadIdx() == 0) {
+    if (threadIdx.x == 0) {
         PublishEmptyReduction(reduces, block);
     }
 }
@@ -177,9 +177,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kScatterLanes) void ScatterSimt(
     __gm__ const uint32_t* rowSplit, __gm__ IdT* laneSplit,
     int64_t nnz, uint32_t hasData, uint32_t bandRows)
 {
-    const uint32_t lane = Simt::GetThreadIdx();
-    const uint32_t lanes = Simt::GetThreadNum();
-    const uint32_t block = Simt::GetBlockIdx();
+    const uint32_t lane = threadIdx.x;
+    const uint32_t lanes = blockDim.x;
+    const uint32_t block = blockIdx.x;
 
     const uint32_t rowBegin = rowSplit[block];
     const uint32_t rowEnd = rowSplit[block + 1];
@@ -226,7 +226,7 @@ __attribute__((aiv)) __global__ __aicore__ void CooToCsrCountKernel(
     pipe.InitBuffer(histBuf, static_cast<int32_t>(tiling.rowsPerBlock * sizeof(uint32_t)));
     LocalTensor<uint32_t> hist = histBuf.Get<uint32_t>();
     __ubuf__ uint32_t* histPtr = reinterpret_cast<__ubuf__ uint32_t*>(hist.GetPhyAddr());
-    Simt::VF_CALL<CountSimt<IdT>>(Simt::Dim3{kCountThreads}, rows, histPtr, counts, reduces,
+    asc_vf_call<CountSimt<IdT>>(dim3{kCountThreads}, rows, histPtr, counts, reduces,
                                   rowSplit, tiling.nnz);
 }
 
@@ -237,7 +237,7 @@ __attribute__((aiv)) __global__ __aicore__ void CooToCsrScatterKernel(
     __gm__ const uint32_t* rowSplit, __gm__ IdT* laneSplit,
     int64_t nnz, uint32_t hasData, uint32_t bandRows)
 {
-    Simt::VF_CALL<ScatterSimt<IdT>>(Simt::Dim3{kScatterLanes}, rows, cols, data, indptr,
+    asc_vf_call<ScatterSimt<IdT>>(dim3{kScatterLanes}, rows, cols, data, indptr,
                                     outIndices, outData, rowSplit, laneSplit, nnz, hasData, bandRows);
 }
 

@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "disjoint_union_coo/op_kernel/common/disjoint_union_coo.h"
 
 #include "kernel_operator.h"
@@ -34,9 +35,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void DisjointUnionCooSimt(
     __gm__ T* outCol, __gm__ T* outData, int64_t offSrc, int64_t offDst, int64_t offElm,
     uint32_t n, uint32_t totalNnz, uint32_t hasDataLocal, uint32_t hasDataGlobal)
 {
-    const uint32_t thread = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() +
-                            AscendC::Simt::GetThreadIdx();
-    const uint32_t stride = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    const uint32_t thread = blockIdx.x * blockDim.x +
+                            threadIdx.x;
+    const uint32_t stride = gridDim.x * blockDim.x;
     const T sourceOffset = static_cast<T>(offSrc);
     const T destOffset = static_cast<T>(offDst);
     const T edgeOffset = static_cast<T>(offElm);
@@ -65,8 +66,8 @@ __attribute__((aiv)) __global__ __aicore__ void DisjointUnionCooKernel(
     __gm__ T* outCol, __gm__ T* outData, int64_t offSrc, int64_t offDst, int64_t offElm,
     uint32_t n, uint32_t totalNnz, uint32_t hasDataLocal, uint32_t hasDataGlobal)
 {
-    AscendC::Simt::VF_CALL<DisjointUnionCooSimt<T>>(
-        AscendC::Simt::Dim3{kSimtThreads}, inRow, inCol, inData, outRow, outCol, outData,
+    asc_vf_call<DisjointUnionCooSimt<T>>(
+        dim3{kSimtThreads}, inRow, inCol, inData, outRow, outCol, outData,
         offSrc, offDst, offElm, n, totalNnz, hasDataLocal, hasDataGlobal);
 }
 

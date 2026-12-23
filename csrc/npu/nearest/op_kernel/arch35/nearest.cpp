@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+#include "simt_api/asc_simt.h"
 #include "nearest.h"
 
 #include "kernel_operator.h"
@@ -37,8 +38,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(THREADS) void Prepare(
 {
     uint64_t nx = static_cast<uint64_t>(t.n) * t.features;
     uint64_t total = nx + static_cast<uint64_t>(t.m) * t.features;
-    uint64_t tid = AscendC::Simt::GetBlockIdx() * THREADS + AscendC::Simt::GetThreadIdx();
-    uint64_t step = AscendC::Simt::GetBlockNum() * THREADS;
+    uint64_t tid = blockIdx.x * THREADS + threadIdx.x;
+    uint64_t step = gridDim.x * THREADS;
     for (uint64_t p = tid; p < total; p += step) {
         if (p < nx) {
             work[(p % t.features) * t.n + p / t.features] = ToFloat(x[p]);
@@ -114,7 +115,7 @@ __simt_callee__ __aicore__ inline float SmallDot(
     for (uint32_t r = 0; r < 16; ++r) {
         float dot = 0.0f;
         for (uint32_t d = r; d < t.features; d += 16) {
-            dot = AscendC::Simt::Fma(x[static_cast<uint64_t>(d) * t.n + row],
+            dot = fmaf(x[static_cast<uint64_t>(d) * t.n + row],
                                    y[static_cast<uint64_t>(d) * t.m + col], dot);
         }
         partial[r] = dot;
@@ -144,9 +145,9 @@ __simt_callee__ __aicore__ inline float PanelDistance(
             uint32_t d = begin_k + k;
             float xv = x[static_cast<uint64_t>(d) * t.n + row];
             float yv = y[static_cast<uint64_t>(d) * t.m + col];
-            dot = AscendC::Simt::Fma(xv, yv, dot);
+            dot = fmaf(xv, yv, dot);
         }
-        distance = AscendC::Simt::Fma(-2.0f, dot, distance);
+        distance = fmaf(-2.0f, dot, distance);
         begin_k += count;
     }
     return distance;
@@ -184,10 +185,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(THREADS) void Search(
     __gm__ float* work, __gm__ int64_t* ptr_x, __gm__ int64_t* ptr_y,
     __gm__ int64_t* out, NearestTiling t)
 {
-    uint32_t tid = AscendC::Simt::GetThreadIdx();
+    uint32_t tid = threadIdx.x;
     uint32_t lane = tid % WARP;
-    uint32_t first = AscendC::Simt::GetBlockIdx() * (THREADS / WARP) + tid / WARP;
-    uint32_t step = AscendC::Simt::GetBlockNum() * (THREADS / WARP);
+    uint32_t first = blockIdx.x * (THREADS / WARP) + tid / WARP;
+    uint32_t step = gridDim.x * (THREADS / WARP);
     __gm__ float* y = work + static_cast<uint64_t>(t.n) * t.features;
     __gm__ float* norms = y + static_cast<uint64_t>(t.m) * t.features;
     for (uint32_t row = first; row < t.n; row += step) {
@@ -207,8 +208,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(THREADS) void Search(
             }
         }
         for (uint32_t delta = WARP / 2; delta > 0; delta /= 2) {
-            float other = AscendC::Simt::WarpShflDownSync(best, delta);
-            uint32_t other_index = AscendC::Simt::WarpShflDownSync(index, delta);
+            float other = asc_shfl_down(best, delta);
+            uint32_t other_index = asc_shfl_down(index, delta);
             if (lane + delta < WARP &&
                 (other < best || (other == best && other_index < index))) {
                 best = other;
@@ -223,7 +224,7 @@ template <typename T>
 __attribute__((aiv)) __global__ __aicore__ void PrepareKernel(
     __gm__ T* x, __gm__ T* y, __gm__ float* work, NearestTiling t)
 {
-    AscendC::Simt::VF_CALL<Prepare<T>>(AscendC::Simt::Dim3{THREADS}, x, y, work, t);
+    asc_vf_call<Prepare<T>>(dim3{THREADS}, x, y, work, t);
 }
 
 template <int FEATURES>
@@ -231,8 +232,8 @@ __attribute__((aiv)) __global__ __aicore__ void SearchKernel(
     __gm__ float* work, __gm__ int64_t* ptr_x, __gm__ int64_t* ptr_y,
     __gm__ int64_t* out, NearestTiling t)
 {
-    AscendC::Simt::VF_CALL<Search<FEATURES>>(
-        AscendC::Simt::Dim3{THREADS}, work, ptr_x, ptr_y, out, t);
+    asc_vf_call<Search<FEATURES>>(
+        dim3{THREADS}, work, ptr_x, ptr_y, out, t);
 }
 } // namespace
 

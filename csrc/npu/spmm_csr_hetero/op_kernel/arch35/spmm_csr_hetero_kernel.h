@@ -24,6 +24,7 @@
 #pragma once
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 
 #include "../common/spmm_csr_hetero_common.h"
 
@@ -31,34 +32,6 @@ namespace opsgnn {
 namespace spmm_csr_hetero_detail {
 
 constexpr int32_t HETERO_THREADS = 512;
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadId()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockIdx()) *
-               static_cast<I>(AscendC::Simt::GetThreadNum()) +
-           static_cast<I>(AscendC::Simt::GetThreadIdx());
-}
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadStride()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockNum()) *
-           static_cast<I>(AscendC::Simt::GetThreadNum());
-}
-
-template <typename T>
-__simt_callee__ __aicore__ inline float ToFloat(T value)
-{
-    return static_cast<float>(value);
-}
-
-// One rounding to the kernel dtype when the result is written.
-template <typename T>
-__simt_callee__ __aicore__ inline T FromFloat(float value)
-{
-    return static_cast<T>(value);
-}
 
 // Message of one edge in float32. ``lhsRow`` is the source row for
 // copy_lhs/binary messages and the edge for copy_rhs, which is why the host
@@ -68,11 +41,11 @@ __simt_callee__ __aicore__ inline float MessageValue(__gm__ const T* lhs, __gm__
                                                      int64_t lhsOffset, int64_t rhsOffset,
                                                      int32_t message)
 {
-    const float left = ToFloat(lhs[lhsOffset]);
+    const float left = opsgnn::simt::ToFloat(lhs[lhsOffset]);
     if (message == HETERO_MSG_COPY_LHS || message == HETERO_MSG_COPY_RHS) {
         return left;
     }
-    const float right = ToFloat(rhs[rhsOffset]);
+    const float right = opsgnn::simt::ToFloat(rhs[rhsOffset]);
     if (message == HETERO_MSG_ADD) {
         return left + right;
     }
@@ -149,14 +122,14 @@ __simt_callee__ __aicore__ inline T ReduceRow(__gm__ const I* indptr, __gm__ con
         }
     }
     if (tiling.reduce == HETERO_REDUCE_MEAN) {
-        return end > begin ? FromFloat<T>(accumulator / static_cast<float>(end - begin))
-                           : FromFloat<T>(0.0F);
+        return end > begin ? opsgnn::simt::FromFloat<T>(accumulator / static_cast<float>(end - begin))
+                           : opsgnn::simt::FromFloat<T>(0.0F);
     }
     if (tiling.reduce == HETERO_REDUCE_SUM) {
-        return FromFloat<T>(accumulator);
+        return opsgnn::simt::FromFloat<T>(accumulator);
     }
-    return hasNan ? FromFloat<T>(nanValue)
-                  : FromFloat<T>(seen ? accumulator : tiling.emptyValue);
+    return hasNan ? opsgnn::simt::FromFloat<T>(nanValue)
+                  : opsgnn::simt::FromFloat<T>(seen ? accumulator : tiling.emptyValue);
 }
 
 template <typename T, typename I>
@@ -170,7 +143,7 @@ void SpmmCsrHeteroCompute(__gm__ const I* indptr, __gm__ const I* indices,
     using namespace spmm_csr_hetero_detail;
     const int64_t features = tiling.features;
     const int64_t work = tiling.rows * features;
-    for (int64_t id = ThreadId<int64_t>(); id < work; id += ThreadStride<int64_t>()) {
+    for (int64_t id = opsgnn::simt::ThreadId<int64_t>(); id < work; id += opsgnn::simt::ThreadStride<int64_t>()) {
         const int64_t feature = id % features;
         const int64_t row = id / features;
         const int64_t inner = feature;

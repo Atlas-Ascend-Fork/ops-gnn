@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "random_walk.h"
 
 #include "random_walk/common/philox.h"
@@ -128,10 +129,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(UNIFORM_THREADS_PER_BLOCK) void RandomWalkUn
     __gm__ int64_t* nodeOut, __gm__ int64_t* edgeOut, uint64_t startCount, uint32_t walkLength,
     uint64_t seed, uint64_t offset)
 {
-    uint64_t blockIndex = AscendC::Simt::GetBlockIdx();
-    uint64_t blockCount = AscendC::Simt::GetBlockNum();
-    uint64_t threadIndex = AscendC::Simt::GetThreadIdx();
-    uint64_t threadCount = AscendC::Simt::GetThreadNum();
+    uint64_t blockIndex = blockIdx.x;
+    uint64_t blockCount = gridDim.x;
+    uint64_t threadIndex = threadIdx.x;
+    uint64_t threadCount = blockDim.x;
     uint64_t globalThread = blockIndex * threadCount + threadIndex;
     uint64_t globalStride = blockCount * threadCount;
 
@@ -166,10 +167,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(LAUNCH_THREADS) void RandomWalkNode2VecSimt(
     uint64_t seed, uint64_t offset, uint32_t returnThreshold, uint32_t neighborThreshold,
     uint32_t distantThreshold, bool neighborsSorted)
 {
-    uint64_t blockIndex = AscendC::Simt::GetBlockIdx();
-    uint64_t blockCount = AscendC::Simt::GetBlockNum();
-    uint64_t threadIndex = AscendC::Simt::GetThreadIdx();
-    uint64_t threadCount = AscendC::Simt::GetThreadNum();
+    uint64_t blockIndex = blockIdx.x;
+    uint64_t blockCount = gridDim.x;
+    uint64_t threadIndex = threadIdx.x;
+    uint64_t threadCount = blockDim.x;
     uint64_t globalThread = blockIndex * threadCount + threadIndex;
     uint64_t globalStride = blockCount * threadCount;
 
@@ -200,8 +201,8 @@ __attribute__((aiv)) __global__ __aicore__ void RandomWalkUniformNodeKernel(
     __gm__ const int64_t* rowptr, __gm__ const int64_t* col, __gm__ const int64_t* start,
     __gm__ int64_t* nodeOut, uint64_t startCount, uint32_t walkLength, uint64_t seed, uint64_t offset)
 {
-    AscendC::Simt::VF_CALL<RandomWalkUniformSimt<false>>(
-        AscendC::Simt::Dim3{UNIFORM_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, nullptr,
+    asc_vf_call<RandomWalkUniformSimt<false>>(
+        dim3{UNIFORM_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, nullptr,
         startCount, walkLength, seed, offset);
 }
 
@@ -210,8 +211,8 @@ __attribute__((aiv)) __global__ __aicore__ void RandomWalkUniformEdgeKernel(
     __gm__ int64_t* nodeOut, __gm__ int64_t* edgeOut, uint64_t startCount, uint32_t walkLength,
     uint64_t seed, uint64_t offset)
 {
-    AscendC::Simt::VF_CALL<RandomWalkUniformSimt<true>>(
-        AscendC::Simt::Dim3{UNIFORM_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, edgeOut,
+    asc_vf_call<RandomWalkUniformSimt<true>>(
+        dim3{UNIFORM_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, edgeOut,
         startCount, walkLength, seed, offset);
 }
 
@@ -221,8 +222,8 @@ __attribute__((aiv)) __global__ __aicore__ void RandomWalkNode2VecNodeKernel(
     uint32_t returnThreshold, uint32_t neighborThreshold, uint32_t distantThreshold,
     bool neighborsSorted)
 {
-    AscendC::Simt::VF_CALL<RandomWalkNode2VecSimt<false, NODE2VEC_THREADS_PER_BLOCK>>(
-        AscendC::Simt::Dim3{NODE2VEC_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, nullptr,
+    asc_vf_call<RandomWalkNode2VecSimt<false, NODE2VEC_THREADS_PER_BLOCK>>(
+        dim3{NODE2VEC_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, nullptr,
         startCount, walkLength, seed, offset, returnThreshold, neighborThreshold, distantThreshold,
         neighborsSorted);
 }
@@ -233,8 +234,8 @@ __attribute__((aiv)) __global__ __aicore__ void RandomWalkNode2VecEdgeKernel(
     uint64_t seed, uint64_t offset, uint32_t returnThreshold, uint32_t neighborThreshold,
     uint32_t distantThreshold, bool neighborsSorted)
 {
-    AscendC::Simt::VF_CALL<RandomWalkNode2VecSimt<true, NODE2VEC_THREADS_PER_BLOCK>>(
-        AscendC::Simt::Dim3{NODE2VEC_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, edgeOut,
+    asc_vf_call<RandomWalkNode2VecSimt<true, NODE2VEC_THREADS_PER_BLOCK>>(
+        dim3{NODE2VEC_THREADS_PER_BLOCK}, rowptr, col, start, nodeOut, edgeOut,
         startCount, walkLength, seed, offset, returnThreshold, neighborThreshold, distantThreshold,
         neighborsSorted);
 }

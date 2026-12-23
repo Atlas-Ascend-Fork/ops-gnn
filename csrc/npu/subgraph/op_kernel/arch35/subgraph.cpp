@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "subgraph.h"
 
 #include <acl/acl.h>
@@ -28,8 +29,8 @@ __attribute__((aiv)) __global__ __aicore__ void SubgraphStageKernel(
     GM_ADDR out_col, GM_ADDR out_eid, GM_ADDR out_count, GM_ADDR sums,
     uint32_t n, uint32_t q, uint32_t stage)
 {
-    Simt::VF_CALL<SubgraphStage<IndexT>>(
-        Simt::Dim3(256), (__gm__ IndexT*)rowptr, (__gm__ IndexT*)col, (__gm__ IndexT*)nodes,
+    asc_vf_call<SubgraphStage<IndexT>>(
+        dim3(256), (__gm__ IndexT*)rowptr, (__gm__ IndexT*)col, (__gm__ IndexT*)nodes,
         (__gm__ int32_t*)mapping, (__gm__ IndexT*)out_rowptr, (__gm__ IndexT*)out_col,
         (__gm__ IndexT*)out_eid, (__gm__ IndexT*)out_count, (__gm__ IndexT*)sums,
         n, q, stage, GetBlockIdx(), GetBlockNum());

@@ -10,6 +10,7 @@
 
 // arch35 (Ascend 950) compilation unit of spadd: device entry points and the
 // ``<<<>>>`` launches the Host schedules on the current stream.
+#include "simt_api/asc_simt.h"
 #include "spadd_kernel.h"
 
 #include "common/aiv_launch_utils.h"
@@ -27,7 +28,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddConvertKernel(
     __gm__ const int64_t* colB, __gm__ int32_t* rowA32, __gm__ int32_t* colA32,
     __gm__ int32_t* rowB32, __gm__ int32_t* colB32, SpaddShape shape, __gm__ int32_t* status)
 {
-    AscendC::Simt::VF_CALL<ConvertIndicesSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, rowA, colA, rowB,
+    asc_vf_call<ConvertIndicesSimt>(dim3{SPADD_THREADS}, rowA, colA, rowB,
                                                colB, rowA32, colA32, rowB32, colB32, shape,
                                                status);
 }
@@ -36,7 +37,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddRowPtrKernel(
     __gm__ const int32_t* rows, __gm__ const int32_t* colInd, __gm__ int32_t* rowPtr,
     int32_t edges, int32_t rowsTotal, __gm__ int32_t* status)
 {
-    AscendC::Simt::VF_CALL<BuildRowPtrSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, rows, colInd,
+    asc_vf_call<BuildRowPtrSimt>(dim3{SPADD_THREADS}, rows, colInd,
                                             rowPtr, edges, rowsTotal, status);
 }
 
@@ -44,7 +45,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddCountKernel(
     __gm__ const int32_t* rowPtrA, __gm__ const int32_t* colIndA, __gm__ const int32_t* rowPtrB,
     __gm__ const int32_t* colIndB, __gm__ int32_t* counts, int32_t numRows)
 {
-    AscendC::Simt::VF_CALL<CountRowsSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, rowPtrA, colIndA,
+    asc_vf_call<CountRowsSimt>(dim3{SPADD_THREADS}, rowPtrA, colIndA,
                                           rowPtrB, colIndB, counts, numRows);
 }
 
@@ -52,7 +53,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddScanLocalKernel(
     __gm__ const int32_t* counts, __gm__ int32_t* offsets, __gm__ int32_t* chunkSums,
     int32_t count, int32_t chunkSize, int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanLocalSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, counts, offsets,
+    asc_vf_call<ScanLocalSimt>(dim3{SPADD_THREADS}, counts, offsets,
                                           chunkSums, count, chunkSize, numChunks);
 }
 
@@ -60,7 +61,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddScanChunksKernel(
     __gm__ const int32_t* chunkSums, __gm__ int32_t* chunkPrefix, __gm__ int32_t* offsets,
     int32_t count, int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanChunksSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, chunkSums,
+    asc_vf_call<ScanChunksSimt>(dim3{SPADD_THREADS}, chunkSums,
                                            chunkPrefix, offsets, count, numChunks);
 }
 
@@ -68,7 +69,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddScanAddKernel(
     __gm__ int32_t* offsets, __gm__ const int32_t* chunkPrefix, int32_t count, int32_t chunkSize,
     int32_t numChunks)
 {
-    AscendC::Simt::VF_CALL<ScanAddSimt>(AscendC::Simt::Dim3{SPADD_THREADS}, offsets, chunkPrefix,
+    asc_vf_call<ScanAddSimt>(dim3{SPADD_THREADS}, offsets, chunkPrefix,
                                         count, chunkSize, numChunks);
 }
 
@@ -79,7 +80,7 @@ __attribute__((aiv)) __global__ __aicore__ void SpaddMergeKernel(
     __gm__ const int32_t* rowPtrOut, __gm__ int64_t* indexC, __gm__ T* valueC, int32_t numRows,
     int32_t total, float alpha)
 {
-    AscendC::Simt::VF_CALL<MergeRowsSimt<T>>(AscendC::Simt::Dim3{SPADD_THREADS}, rowPtrA, colIndA,
+    asc_vf_call<MergeRowsSimt<T>>(dim3{SPADD_THREADS}, rowPtrA, colIndA,
                                              valA, rowPtrB, colIndB, valB, rowPtrOut, indexC, valueC,
                                              numRows, total, alpha);
 }

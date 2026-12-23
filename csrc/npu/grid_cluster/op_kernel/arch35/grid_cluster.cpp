@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+#include "simt_api/asc_simt.h"
 #include "kernel_operator.h"
 #include <type_traits>
 #include "common/aiv_launch_utils.h"
@@ -58,8 +59,8 @@ __simt_callee__ inline float GridDivide(float a, float b)
     // is evaluated if an invalid size reaches the kernel.
     if (b == 0.0f) return __builtin_nanf("");
     float q = a / b;
-    float residual = AscendC::Simt::Fma(-q, b, a);
-    return AscendC::Simt::Fma(residual, 1.0f / b, q);
+    float residual = fmaf(-q, b, a);
+    return fmaf(residual, 1.0f / b, q);
 }
 
 template <typename T, bool Round>
@@ -109,7 +110,7 @@ __simt_callee__ inline int64_t GridIndexReciprocal(T value, T origin, T size, fl
     T delta = GridSubtract(value, origin);
     float a = static_cast<float>(delta);
     float q = a * reciprocal;
-    q = AscendC::Simt::Fma(AscendC::Simt::Fma(-q, static_cast<float>(size), a), reciprocal, q);
+    q = fmaf(fmaf(-q, static_cast<float>(size), a), reciprocal, q);
     if constexpr (Round) q = static_cast<float>(static_cast<T>(q));
     if (!(q >= -0x1p63f && q < 0x1p63f)) {
         return static_cast<int64_t>(0x8000000000000000ULL);
@@ -143,8 +144,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void Grid3Simt(
     uint64_t sz = sy * (static_cast<uint64_t>(GridIndex<T, Round>(end[1], b, y)) + 1);
     // GridKernel routes inputs with more than UINT32_MAX coordinates to
     // GridSimt, so 32-bit offsets are sufficient for this specialized path.
-    uint32_t tid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx();
-    uint32_t step = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    uint32_t tid = blockIdx.x * blockDim.x + threadIdx.x;
+    uint32_t step = gridDim.x * blockDim.x;
     for (uint32_t i = tid; i < static_cast<uint32_t>(n); i += step) {
         uint64_t v0 = static_cast<uint64_t>(GridIndexReciprocal<T, Round>(pos[3*i], a, x, rx));
         uint64_t v1 = static_cast<uint64_t>(GridIndexReciprocal<T, Round>(pos[3*i+1], b, y, ry));
@@ -160,7 +161,7 @@ __simt_callee__ inline void GridWideBody(
 {
     constexpr int W = Active == 16 ? (D == 16 ? 2 : 1) : 4;
     constexpr int K = Active / W;
-    int lane = AscendC::Simt::GetThreadIdx() % W;
+    int lane = threadIdx.x % W;
     T origins[K], sizes[K];
     float reciprocals[K];
     uint64_t strides[K];
@@ -177,8 +178,8 @@ __simt_callee__ inline void GridWideBody(
             prefix = GridStrideMultiply(prefix, radix);
         }
     }
-    uint32_t tid = (AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx()) / W;
-    uint32_t step = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum() / W;
+    uint32_t tid = (blockIdx.x * blockDim.x + threadIdx.x) / W;
+    uint32_t step = gridDim.x * blockDim.x / W;
     for (uint32_t i = tid; i < static_cast<uint32_t>(n); i += step) {
         uint64_t value = 0;
 #pragma unroll
@@ -193,8 +194,8 @@ __simt_callee__ inline void GridWideBody(
                 value += static_cast<uint64_t>(GridIndexReciprocal<T, Round>(pos[i*D+k*W+lane], origins[k], sizes[k], reciprocals[k])) * strides[k];
             }
         }
-        if constexpr (W == 4) value += AscendC::Simt::WarpShflDownSync(value, 2, W);
-        if constexpr (W > 1) value += AscendC::Simt::WarpShflDownSync(value, 1, W);
+        if constexpr (W == 4) value += asc_shfl_down(value, 2, W);
+        if constexpr (W > 1) value += asc_shfl_down(value, 1, W);
         if (lane == 0) out[i] = static_cast<int64_t>(value);
     }
 }
@@ -252,9 +253,9 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void GridSimt(
     __gm__ T* pos, __gm__ T* size, __gm__ T* start, __gm__ T* end,
     __gm__ int64_t* out, int64_t n, int64_t dims)
 {
-    int64_t tid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum()
-        + AscendC::Simt::GetThreadIdx();
-    int64_t step = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    int64_t tid = blockIdx.x * blockDim.x
+        + threadIdx.x;
+    int64_t step = gridDim.x * blockDim.x;
     for (int64_t i = tid; i < n; i += step) {
         uint64_t stride = 1;
         uint64_t result = 0;
@@ -275,23 +276,23 @@ __attribute__((aiv)) __global__ __aicore__ void GridKernel(
     __gm__ int64_t* out, int64_t n, int64_t dims)
 {
     if (n > 0xffffffffULL / static_cast<uint64_t>(dims)) {
-        AscendC::Simt::VF_CALL<GridSimt<T, Round>>(AscendC::Simt::Dim3{256}, pos, size, start, end, out, n, dims);
+        asc_vf_call<GridSimt<T, Round>>(dim3{256}, pos, size, start, end, out, n, dims);
         return;
     }
     if (dims == 3) {
-        AscendC::Simt::VF_CALL<Grid3Simt<T, Round>>(AscendC::Simt::Dim3{512}, pos, size, start, end, out, n);
+        asc_vf_call<Grid3Simt<T, Round>>(dim3{512}, pos, size, start, end, out, n);
     } else if (dims == 16) {
-        AscendC::Simt::VF_CALL<GridWide512Simt<T, Round, 16>>(AscendC::Simt::Dim3{512}, pos, size, start, end, out, n);
+        asc_vf_call<GridWide512Simt<T, Round, 16>>(dim3{512}, pos, size, start, end, out, n);
     } else if (dims == 32) {
         if constexpr (Round) {
-            AscendC::Simt::VF_CALL<GridWide512Simt<T, Round, 32>>(AscendC::Simt::Dim3{512}, pos, size, start, end, out, n);
+            asc_vf_call<GridWide512Simt<T, Round, 32>>(dim3{512}, pos, size, start, end, out, n);
         } else {
-            AscendC::Simt::VF_CALL<GridWideSimt<T, Round, 32>>(AscendC::Simt::Dim3{256}, pos, size, start, end, out, n);
+            asc_vf_call<GridWideSimt<T, Round, 32>>(dim3{256}, pos, size, start, end, out, n);
         }
     } else if (dims == 64) {
-        AscendC::Simt::VF_CALL<GridWideSimt<T, Round, 64>>(AscendC::Simt::Dim3{256}, pos, size, start, end, out, n);
+        asc_vf_call<GridWideSimt<T, Round, 64>>(dim3{256}, pos, size, start, end, out, n);
     } else {
-        AscendC::Simt::VF_CALL<GridSimt<T, Round>>(AscendC::Simt::Dim3{256}, pos, size, start, end, out, n, dims);
+        asc_vf_call<GridSimt<T, Round>>(dim3{256}, pos, size, start, end, out, n, dims);
     }
 }
 

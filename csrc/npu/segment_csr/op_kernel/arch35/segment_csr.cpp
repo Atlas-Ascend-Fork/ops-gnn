@@ -44,6 +44,7 @@
  *     __bfloat162float / __float2bfloat16_rn.
  */
 
+#include "simt_api/asc_simt.h"
 #include "segment_csr.h"
 
 #include "kernel_operator.h"
@@ -317,8 +318,8 @@ struct GridStride {
 __simt_callee__ inline GridStride GridCoords()
 {
     GridStride gs;
-    gs.gtid = AscendC::Simt::GetBlockIdx() * AscendC::Simt::GetThreadNum() + AscendC::Simt::GetThreadIdx();
-    gs.gstride = AscendC::Simt::GetBlockNum() * AscendC::Simt::GetThreadNum();
+    gs.gtid = blockIdx.x * blockDim.x + threadIdx.x;
+    gs.gstride = gridDim.x * blockDim.x;
     return gs;
 }
 
@@ -687,8 +688,8 @@ __attribute__((aiv)) __global__ __aicore__ void SegmentCsrKernelEntry(
     __gm__ const void* src, __gm__ const int64_t* indptr, __gm__ void* out, __gm__ int64_t* argOut, int reduce,
     int isMean, uint64_t m, uint32_t nSeg, uint32_t k, uint64_t indptrStride, uint64_t total)
 {
-    AscendC::Simt::VF_CALL<SegmentCsrSimt<KIND, VEC>>(
-        AscendC::Simt::Dim3{SEG_THREADS_PER_BLOCK}, src, indptr, out, argOut, reduce, isMean, m, nSeg, k, indptrStride,
+    asc_vf_call<SegmentCsrSimt<KIND, VEC>>(
+        dim3{SEG_THREADS_PER_BLOCK}, src, indptr, out, argOut, reduce, isMean, m, nSeg, k, indptrStride,
         total);
 }
 

@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "segment_coo.h"
 #include "kernel_operator.h"
 #include "simt_api/asc_bf16.h"
@@ -44,7 +45,7 @@ __simt_callee__ inline uint32_t DirectLowerBound(__gm__ int64_t *index, uint32_t
     const uint64_t numerator = static_cast<uint64_t>(static_cast<int64_t>(key) - first) * length;
     uint32_t guess;
     if ((range & (range - 1)) == 0)
-        guess = static_cast<uint32_t>(numerator >> (31 - Simt::Clz(range)));
+        guess = static_cast<uint32_t>(numerator >> (31 - __clz(static_cast<int32_t>(range))));
     else
         guess = static_cast<uint32_t>(numerator / range);
     uint32_t lo = 0, hi = length;
@@ -67,8 +68,8 @@ __simt_callee__ inline uint32_t DirectLowerBound(__gm__ int64_t *index, uint32_t
 
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void BuildPointers(__gm__ int64_t *index,
                                                             __gm__ int64_t *ptr, SegmentCooPlan p) {
-    int64_t tid = Simt::GetBlockIdx() * 256 + Simt::GetThreadIdx();
-    int64_t stride = Simt::GetBlockNum() * 256;
+    int64_t tid = blockIdx.x * 256 + threadIdx.x;
+    int64_t stride = gridDim.x * 256;
     for (int64_t i = tid; i < p.indexBatches * (p.segments + 1); i += stride) {
         int64_t batch = i / (p.segments + 1), key = i % (p.segments + 1);
         int64_t lo = 0, hi = p.length;
@@ -85,8 +86,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void BuildPointers(__gm__ int64_t *inde
 __simt_vf__ __aicore__ LAUNCH_BOUND(256) void BuildPointers32(__gm__ int64_t *index,
                                                               __gm__ int64_t *ptr,
                                                               SegmentCooPlan p) {
-    const uint32_t tid = Simt::GetBlockIdx() * 256 + Simt::GetThreadIdx();
-    const uint32_t stride = Simt::GetBlockNum() * 256;
+    const uint32_t tid = blockIdx.x * 256 + threadIdx.x;
+    const uint32_t stride = gridDim.x * 256;
     const uint32_t length = p.length, entries = p.segments + 1;
     const uint32_t total = p.indexBatches * entries;
     for (uint32_t i = tid; i < total; i += stride) {
@@ -99,11 +100,11 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void BuildPointers32(__gm__ int64_t *in
 }
 __attribute__((aiv)) __global__ __aicore__ void
 PointerKernel32(__gm__ int64_t *index, __gm__ int64_t *ptr, SegmentCooPlan p) {
-    Simt::VF_CALL<BuildPointers32>(Simt::Dim3{256}, index, ptr, p);
+    asc_vf_call<BuildPointers32>(dim3{256}, index, ptr, p);
 }
 __attribute__((aiv)) __global__ __aicore__ void
 PointerKernel(__gm__ int64_t *index, __gm__ int64_t *ptr, SegmentCooPlan p) {
-    Simt::VF_CALL<BuildPointers>(Simt::Dim3{256}, index, ptr, p);
+    asc_vf_call<BuildPointers>(dim3{256}, index, ptr, p);
 }
 
 template <typename T, typename Acc, int Reduce, bool NeedArg>
@@ -111,8 +112,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void ReduceSegments(__gm__ T *src, __gm
                                                              __gm__ int64_t *arg,
                                                              __gm__ int64_t *ptr,
                                                              SegmentCooPlan p) {
-    int64_t tid = Simt::GetBlockIdx() * 256 + Simt::GetThreadIdx();
-    int64_t stride = Simt::GetBlockNum() * 256;
+    int64_t tid = blockIdx.x * 256 + threadIdx.x;
+    int64_t stride = gridDim.x * 256;
     int64_t total = p.batches * p.segments * p.channels;
     for (int64_t i = tid; i < total; i += stride) {
         int64_t c = i % p.channels, seg = (i / p.channels) % p.segments;
@@ -155,7 +156,7 @@ template <typename T, typename Acc, int Reduce, bool NeedArg>
 __attribute__((aiv)) __global__ __aicore__ void
 ReductionKernel(__gm__ T *src, __gm__ T *out, __gm__ int64_t *arg, __gm__ int64_t *ptr,
                 SegmentCooPlan p) {
-    Simt::VF_CALL<ReduceSegments<T, Acc, Reduce, NeedArg>>(Simt::Dim3{256}, src, out, arg, ptr, p);
+    asc_vf_call<ReduceSegments<T, Acc, Reduce, NeedArg>>(dim3{256}, src, out, arg, ptr, p);
 }
 template <typename I, bool FastCoordinates, bool DirectIndex>
 __simt_callee__ __attribute__((always_inline)) inline void
@@ -259,8 +260,8 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(Threads) void ReducePacked(__gm__ T *src, __
                                                                __gm__ int64_t *arg,
                                                                __gm__ int64_t *bounds,
                                                                SegmentCooPlan p) {
-    I tid = Simt::GetBlockIdx() * Threads + Simt::GetThreadIdx();
-    I stride = Simt::GetBlockNum() * Threads;
+    I tid = blockIdx.x * Threads + threadIdx.x;
+    I stride = gridDim.x * Threads;
     I columns = p.channels / Width, segments = p.segments, length = p.length;
     I total = p.batches * segments * columns;
     typedef T Pack4 __attribute__((ext_vector_type(Width)));
@@ -285,9 +286,9 @@ template <typename T, typename Acc, int Reduce, int Width, typename I, int Threa
 __attribute__((aiv)) __global__ __aicore__ void
 PackedKernel(__gm__ T *src, __gm__ T *out, __gm__ int64_t *arg, __gm__ int64_t *ptr,
              SegmentCooPlan p) {
-    Simt::VF_CALL<
+    asc_vf_call<
         ReducePacked<T, Acc, Reduce, Width, I, Threads, NeedArg, FastCoordinates, DirectIndex>>(
-        Simt::Dim3{Threads}, src, out, arg, ptr, p);
+        dim3{Threads}, src, out, arg, ptr, p);
 }
 template <typename T, typename Acc, int Reduce, int Width, typename Packed>
 __simt_callee__ __attribute__((always_inline)) inline void
@@ -340,11 +341,11 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ReduceWarpPacked(__gm__ T *src, __
                                                                SegmentCooPlan p) {
     constexpr uint32_t ColumnLanes = 4;
     constexpr uint32_t RowLanes = 8;
-    uint32_t thread = Simt::GetThreadIdx();
+    uint32_t thread = threadIdx.x;
     uint32_t columnLane = thread % ColumnLanes;
     uint32_t rowLane = (thread % 32) / ColumnLanes;
-    uint32_t firstTile = Simt::GetBlockIdx() * 16 + thread / 32;
-    uint32_t tileStride = Simt::GetBlockNum() * 16;
+    uint32_t firstTile = blockIdx.x * 16 + thread / 32;
+    uint32_t tileStride = gridDim.x * 16;
     uint32_t columns = p.channels / Width;
     uint32_t columnTiles = columns / ColumnLanes;
     uint32_t segments = p.segments, length = p.length;
@@ -374,7 +375,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ReduceWarpPacked(__gm__ T *src, __
         for (int delta = ColumnLanes; delta < 32; delta *= 2) {
 #pragma unroll
             for (int j = 0; j < Width; ++j)
-                sums[j] += Simt::WarpShflXorSync(sums[j], delta);
+                sums[j] += asc_shfl_xor(sums[j], delta);
         }
         if (rowLane == 0) {
             const uint32_t destination = (batch * segments + segment) * columns + column;
@@ -385,7 +386,7 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(512) void ReduceWarpPacked(__gm__ T *src, __
 template <typename T, typename Acc, int Reduce, int Width, bool FastCoordinates = false>
 __attribute__((aiv)) __global__ __aicore__ void
 WarpPackedKernel(__gm__ T *src, __gm__ T *out, __gm__ int64_t *ptr, SegmentCooPlan p) {
-    Simt::VF_CALL<ReduceWarpPacked<T, Acc, Reduce, Width, FastCoordinates>>(Simt::Dim3{512}, src,
+    asc_vf_call<ReduceWarpPacked<T, Acc, Reduce, Width, FastCoordinates>>(dim3{512}, src,
                                                                             out, ptr, p);
 }
 

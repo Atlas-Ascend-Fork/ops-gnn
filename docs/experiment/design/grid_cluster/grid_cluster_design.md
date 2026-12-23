@@ -230,7 +230,7 @@ cluster = c0 + n0*c1 + n0*n1*c2
 | 32，其他 dtype | 4 | 8 | 256 |
 | 64 | 4 | 16 | 256 |
 
-每个 lane 在点循环外缓存自己负责维度的 `origin/size/reciprocal/stride`，循环内计算局部 `uint64` 累加值，再通过 `WarpShflDownSync` 规约，由 lane 0 写出。
+每个 lane 在点循环外缓存自己负责维度的 `origin/size/reciprocal/stride`，循环内计算局部 `uint64` 累加值，再通过 `asc_shfl_down` 规约，由 lane 0 写出。
 
 D=16 的整数输入若所有 `size[d]` 均为正的 2 的幂，使用倒数乘法快速路径。该路径仍先执行 CPU 兼容的 dtype 减法；在任务书 `size=8` 场景中可减少 FMA 修正开销。
 
@@ -303,10 +303,10 @@ GM(cluster)
 
 | 步骤 | API/机制 | 用途 |
 | --- | --- | --- |
-| SIMT 调用 | `AscendC::Simt::VF_CALL` | 从 AIV Kernel 启动 Vector Function |
+| SIMT 调用 | `asc_vf_call` | 从 AIV Kernel 启动 Vector Function |
 | 线程索引 | `GetBlockIdx/GetBlockNum/GetThreadIdx/GetThreadNum` | grid-stride 分工 |
-| 除法修正 | `AscendC::Simt::Fma` | 余差修正，稳定整数边界 |
-| lane 规约 | `WarpShflDownSync` | 宽维局部和规约 |
+| 除法修正 | `fmaf` | 余差修正，稳定整数边界 |
+| lane 规约 | `asc_shfl_down` | 宽维局部和规约 |
 | 异步启动 | `<<<cores, nullptr, stream>>>` | 在当前 NPU stream 提交 |
 
 ## 确定性与并发安全

@@ -22,39 +22,12 @@
 #pragma once
 #include "kernel_operator.h"
 #include "simt_api/asc_simt.h"
+#include "common/simt_utils.h"
 
 #include "coalesce_tiling.h"
 
 namespace opsgnn {
 namespace coalesce_simt_detail {
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadId()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockIdx()) *
-               static_cast<I>(AscendC::Simt::GetThreadNum()) +
-           static_cast<I>(AscendC::Simt::GetThreadIdx());
-}
-
-template <typename I>
-__simt_callee__ __aicore__ inline I ThreadStride()
-{
-    return static_cast<I>(AscendC::Simt::GetBlockNum()) *
-           static_cast<I>(AscendC::Simt::GetThreadNum());
-}
-
-template <typename T>
-__simt_callee__ __aicore__ inline float ToFloat(T value)
-{
-    return static_cast<float>(value);
-}
-
-// One rounding to the kernel dtype, applied once per output element.
-template <typename T>
-__simt_callee__ __aicore__ inline T FromFloat(float value)
-{
-    return static_cast<T>(value);
-}
 
 }  // namespace coalesce_simt_detail
 
@@ -71,22 +44,22 @@ __simt_callee__ __aicore__ inline T ReduceSegment(__gm__ const int64_t* indptr,
     if constexpr (Reduce == kCoalesceSum || Reduce == kCoalesceMean) {
         float acc = 0.0f;
         for (I edge = begin; edge < end; ++edge) {
-            acc += ToFloat(src[static_cast<int64_t>(edge) * stride + offset]);
+            acc += opsgnn::simt::ToFloat(src[static_cast<int64_t>(edge) * stride + offset]);
         }
         if constexpr (Reduce == kCoalesceMean) {
-            return end > begin ? FromFloat<T>(acc / static_cast<float>(end - begin))
-                               : FromFloat<T>(0.0f);
+            return end > begin ? opsgnn::simt::FromFloat<T>(acc / static_cast<float>(end - begin))
+                               : opsgnn::simt::FromFloat<T>(0.0f);
         }
-        return FromFloat<T>(acc);
+        return opsgnn::simt::FromFloat<T>(acc);
     } else {
-        T best = FromFloat<T>(0.0f);
+        T best = opsgnn::simt::FromFloat<T>(0.0f);
         T nanValue = best;
         float bestF = 0.0f;
         bool seen = false;
         bool hasNan = false;
         for (I edge = begin; edge < end; ++edge) {
             const T value = src[static_cast<int64_t>(edge) * stride + offset];
-            const float valueF = ToFloat(value);
+            const float valueF = opsgnn::simt::ToFloat(value);
             if (valueF != valueF) {
                 if (!hasNan) {
                     nanValue = value;
@@ -99,7 +72,7 @@ __simt_callee__ __aicore__ inline T ReduceSegment(__gm__ const int64_t* indptr,
                 seen = true;
             }
         }
-        return hasNan ? nanValue : (seen ? best : FromFloat<T>(0.0f));
+        return hasNan ? nanValue : (seen ? best : opsgnn::simt::FromFloat<T>(0.0f));
     }
 }
 
@@ -112,7 +85,7 @@ __simt_vf__ __aicore__ __launch_bounds__(COALESCE_THREADS) void CoalesceCompute(
     using namespace coalesce_simt_detail;
     const I channels = static_cast<I>(shape.channels);
     const I work = static_cast<I>(shape.unique) * channels;
-    for (I id = ThreadId<I>(); id < work; id += ThreadStride<I>()) {
+    for (I id = opsgnn::simt::ThreadId<I>(); id < work; id += opsgnn::simt::ThreadStride<I>()) {
         const I segment = id / channels;
         const I channel = id % channels;
         out[id] = ReduceSegment<T, I, Reduce>(indptr, src, segment, channel, channels);

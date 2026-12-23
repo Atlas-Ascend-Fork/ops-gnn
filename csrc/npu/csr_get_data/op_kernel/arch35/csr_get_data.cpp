@@ -37,10 +37,10 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(kCsrGetDataThreads) void QuerySimt(
     uint32_t nnz, uint32_t numQueries, uint32_t rowStride, uint32_t colStride, ValT fill,
     uint32_t hasData)
 {
-    const int64_t threadNum = Simt::GetThreadNum();
-    const int64_t blockNum = Simt::GetBlockNum();
-    const int64_t global = static_cast<int64_t>(Simt::GetBlockIdx()) * threadNum +
-                           static_cast<int64_t>(Simt::GetThreadIdx());
+    const int64_t threadNum = blockDim.x;
+    const int64_t blockNum = gridDim.x;
+    const int64_t global = static_cast<int64_t>(blockIdx.x) * threadNum +
+                           static_cast<int64_t>(threadIdx.x);
     const int64_t stride = blockNum * threadNum;
 
     for (int64_t query = global; query < static_cast<int64_t>(numQueries); query += stride) {
@@ -71,8 +71,8 @@ __attribute__((aiv)) __global__ __aicore__ void CsrGetDataKernel(
 {
     (void)rowLen;
     (void)colLen;
-    Simt::VF_CALL<QuerySimt<IdxT, ValT>>(
-        Simt::Dim3{kCsrGetDataThreads}, indptr, indices, rows, cols, data, out, numRows, nnz,
+    asc_vf_call<QuerySimt<IdxT, ValT>>(
+        dim3{kCsrGetDataThreads}, indptr, indices, rows, cols, data, out, numRows, nnz,
         numQueries, rowStride, colStride, static_cast<ValT>(fillBits), hasData);
 }
 

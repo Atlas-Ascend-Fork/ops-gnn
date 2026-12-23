@@ -9,6 +9,7 @@
  */
 // arch35 (Ascend 950) compilation unit of SpMM: the typed device entry points
 // and the ``<<<>>>`` launches the host schedules on the current stream.
+#include "simt_api/asc_simt.h"
 #include "spmm.h"
 
 #include "spmm_kernel.h"
@@ -20,8 +21,8 @@ __attribute__((aiv)) __global__ __aicore__ void SpmmCsrKernel(
     __gm__ const int64_t* ptr, __gm__ const int64_t* col, __gm__ const T* lhs,
     __gm__ const T* rhs, __gm__ T* out, opsgnn::SpmmCsrShape shape)
 {
-    AscendC::Simt::VF_CALL<opsgnn::SpmmCsrCompute<T, I>>(
-        AscendC::Simt::Dim3{opsgnn::SPMM_CSR_THREADS}, ptr, col, lhs, rhs, out, shape);
+    asc_vf_call<opsgnn::SpmmCsrCompute<T, I>>(
+        dim3{opsgnn::SPMM_CSR_THREADS}, ptr, col, lhs, rhs, out, shape);
 }
 
 template <typename T>

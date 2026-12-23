@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "../common/fps_kernel.h"
 #include "../common/fps_vector_kernel.h"
 
@@ -290,7 +291,7 @@ void FpsFallbackSimt(
     int64_t numPoints, int64_t featureDim, int64_t batchSize,
     int64_t singleOutSize, int64_t singleStart)
 {
-    const int64_t lane = static_cast<int64_t>(Simt::GetThreadIdx());
+    const int64_t lane = static_cast<int64_t>(threadIdx.x);
     const bool batched = ptr != nullptr;
     for (int64_t batch = 0; batch < batchSize; ++batch) {
         const int64_t srcStart = batched ? ptr[batch] : 0;
@@ -342,8 +343,8 @@ __attribute__((aiv)) __global__ __aicore__ void FpsFallbackKernel(
     int64_t numPoints, int64_t featureDim, int64_t batchSize,
     int64_t singleOutSize, int64_t singleStart)
 {
-    Simt::VF_CALL<FpsFallbackSimt<T>>(
-        Simt::Dim3{FPS_SIMT_THREADS}, src, ptr, outPtr, start, dist,
+    asc_vf_call<FpsFallbackSimt<T>>(
+        dim3{FPS_SIMT_THREADS}, src, ptr, outPtr, start, dist,
         bestDist, bestIndex, out, numPoints, featureDim, batchSize,
         singleOutSize, singleStart);
 }

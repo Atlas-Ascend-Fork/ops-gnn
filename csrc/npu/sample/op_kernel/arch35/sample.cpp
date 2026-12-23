@@ -14,6 +14,7 @@
 #include <cstdint>
 
 #include "kernel_operator.h"
+#include "simt_api/asc_simt.h"
 #include "tiling/platform/platform_ascendc.h"
 
 #include "sample_kernel.h"
@@ -28,8 +29,8 @@ __attribute__((aiv)) __global__ __aicore__ void SampleStageKernel(
     uint32_t num_nodes, uint32_t num_edges, uint32_t num_rows,
     uint32_t num_neighbors, uint32_t has_subset, uint32_t seed)
 {
-    Simt::VF_CALL<SampleStage<I>>(
-        Simt::Dim3(256), (__gm__ I*)rowptr, (__gm__ I*)col, (__gm__ I*)subset,
+    asc_vf_call<SampleStage<I>>(
+        dim3(256), (__gm__ I*)rowptr, (__gm__ I*)col, (__gm__ I*)subset,
         (__gm__ I*)out, num_nodes, num_edges, num_rows, num_neighbors,
         has_subset, seed, GetBlockIdx(), GetBlockNum());
 }

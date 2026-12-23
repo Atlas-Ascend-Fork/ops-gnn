@@ -9,6 +9,7 @@
  */
 // arch35 (Ascend 950) compilation unit of coalesce: the typed SIMT entry points
 // and the ``<<<>>>`` launches the host schedules on the current stream.
+#include "simt_api/asc_simt.h"
 #include "coalesce.h"
 
 #include "coalesce_kernel.h"
@@ -19,8 +20,8 @@ template <typename T, typename I, uint32_t R>
 __attribute__((aiv)) __global__ __aicore__ void CoalesceKernel(
     __gm__ const int64_t* indptr, __gm__ const T* src, __gm__ T* out, opsgnn::CoalesceShape shape)
 {
-    AscendC::Simt::VF_CALL<opsgnn::CoalesceCompute<T, I, R>>(
-        AscendC::Simt::Dim3{opsgnn::COALESCE_THREADS}, indptr, src, out, shape);
+    asc_vf_call<opsgnn::CoalesceCompute<T, I, R>>(
+        dim3{opsgnn::COALESCE_THREADS}, indptr, src, out, shape);
 }
 
 template <typename T, typename I>

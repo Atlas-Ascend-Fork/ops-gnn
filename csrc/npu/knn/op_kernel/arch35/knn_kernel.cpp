@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include "simt_api/asc_simt.h"
 #include "knn_kernel.h"
 
 #include "kernel_operator.h"
@@ -255,14 +256,14 @@ __simt_vf__ __aicore__ LAUNCH_BOUND(256) void KnnKernelSimt(
     __gm__ int64_t* ptr_y, __gm__ int64_t* row, __gm__ int64_t* col,
     __gm__ float* workspace, __gm__ int64_t* tree, __gm__ float* bounds,
     int64_t k, int64_t n, int64_t m, int64_t f, int64_t batches, int64_t cosine) {
-    const int64_t block_count = AscendC::Simt::GetBlockNum();
-    const int64_t block = AscendC::Simt::GetBlockIdx();
+    const int64_t block_count = gridDim.x;
+    const int64_t block = blockIdx.x;
     const int64_t queries_per_block = (m + block_count - 1) / block_count;
     const int64_t start = block * queries_per_block;
     int64_t end = start + queries_per_block;
     if (end > m) end = m;
-    for (int64_t query = start + AscendC::Simt::GetThreadIdx(); query < end;
-         query += AscendC::Simt::GetThreadNum()) {
+    for (int64_t query = start + threadIdx.x; query < end;
+         query += blockDim.x) {
         ProcessQuery<T, DType, KMax, FeatureCache>(
             x, y, ptr_x, ptr_y, row, col, query, k, n, f, batches, cosine,
             workspace, tree, bounds);
@@ -275,8 +276,8 @@ __attribute__((aiv)) __global__ __aicore__ void KnnKernel(
     __gm__ int64_t* ptr_y, __gm__ int64_t* row, __gm__ int64_t* col,
     __gm__ float* workspace, __gm__ int64_t* tree, __gm__ float* bounds,
     int64_t k, int64_t n, int64_t m, int64_t f, int64_t batches, int64_t cosine) {
-    AscendC::Simt::VF_CALL<KnnKernelSimt<T, DType, KMax, FeatureCache>>(
-        AscendC::Simt::Dim3(KNN_SIMT_THREADS), x, y, ptr_x, ptr_y, row, col,
+    asc_vf_call<KnnKernelSimt<T, DType, KMax, FeatureCache>>(
+        dim3(KNN_SIMT_THREADS), x, y, ptr_x, ptr_y, row, col,
         workspace, tree, bounds, k, n, m, f, batches, cosine);
 }
 
