@@ -46,6 +46,8 @@ def main():
     parser.add_argument("--dtype", default="float16", choices=["float16", "float32"])
     parser.add_argument("--iterations", type=int, default=50)
     args = parser.parse_args()
+    if args.iterations <= 0:
+        parser.error("--iterations must be positive")
     logging.basicConfig(level=logging.INFO, format="%(message)s",
                         stream=sys.stdout)
 
@@ -77,7 +79,7 @@ def main():
         degrees = (native[0][1:] - native[0][:-1]).long()
         rows = torch.repeat_interleave(
             torch.arange(args.rows, device=messages.device), degrees)
-        out = torch.zeros_like(messages).index_add(0, rows, messages)
+        out = messages.new_zeros((args.rows, messages.size(1))).index_add(0, rows, messages)
         return out
 
     tensor_fallback()
