@@ -3933,6 +3933,110 @@ NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
     python test/subgraph/arch35/benchmark_subgraph.py
 ```
 
+### sample_adj — CSR 邻接采样
+
+**函数签名：**
+
+```python
+def sample_adj(
+    rowptr: Tensor,
+    col: Tensor,
+    idx: Tensor,
+    num_neighbors: int,
+    replace: bool = False,
+    seed: Optional[int] = None,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|-----------|------|
+| rowptr | Tensor | 输入 | CSR 行偏移，一维 `torch.int32` 或 `torch.int64` NPU Tensor，长度 `num_nodes + 1` |
+| col | Tensor | 输入 | CSR 目标节点编号，一维 Tensor，与 `rowptr` 同 dtype、同设备；值必须非负 |
+| idx | Tensor | 输入 | 待采样的查询节点，一维 Tensor，与 `rowptr` 同 dtype、同设备；每项位于 `[0, num_nodes)` |
+| num_neighbors | int | 输入 | 每行最大采样边数；负数表示保留该行全部邻居，非负值不超过 `2^31 - 1` |
+| replace | bool | 输入 | True 为有放回均匀采样，False 为无放回均匀采样 |
+| seed | Optional[int] | 输入 | 可选确定性种子，范围 `[0, 2**32)`；`None` 时从 CPU RNG 取种子 |
+
+**返回值说明：**
+
+返回 `(out_rowptr, out_col, n_id, e_id)`，所有输出与输入索引同 dtype、同 NPU 设备：
+
+- `out_rowptr`：shape `[len(idx) + 1]`，第 `i` 行的采样边位于 `[out_rowptr[i], out_rowptr[i+1])`
+- `out_col`：采样边的局部目标节点编号，shape `[num_sampled_edges]`
+- `n_id`：局部编号到原始节点编号的映射；前 `len(idx)` 项等于 `idx`，其余为未出现在 `idx` 中的唯一采样目标节点，按原始节点编号升序追加
+- `e_id`：每条采样边在输入 `col` 中的原始边号，shape `[num_sampled_edges]`
+
+**功能说明：**
+
+对齐 `torch_sparse.sample_adj` / `pyg_lib.sampler.sample_adj`：对 `idx` 中每个源节点，在
+CSR 图 `(rowptr, col)` 上采样邻居，并按 `idx` 顺序构造局部邻接矩阵。`num_neighbors < 0`
+保留选中行全部边；`replace=True` 在非空行采样 `num_neighbors` 条边（零度行输出 0 条）；
+`replace=False` 采样 `min(degree, num_neighbors)` 条不重复边（Knuth 选择采样）。每行输出列
+按局部节点编号升序排列，同列按原始边号升序排列。节点 `idx` 占用局部编号
+`0..len(idx)-1`（重复 `idx` 时映射取最后一次出现位置，与上游行为一致）；其余唯一采样目标按
+原始节点编号升序编号并写入 `n_id` 尾部。
+
+**实现架构：**
+
+两个架构使用相同的确定性 Mix32 计数器哈希（依赖输出行号、采样序号/位置与 `seed`）和相同的
+语义契约：
+
+- **arch22（A2/A3，`dav-2201`）**：多阶段 Ascend C 内核（行计划、行前缀和、节点初始化、
+  采样、存在性统计、块前缀、节点映射、局部列转换、UB 行排序、超大行回退排序）。按行/边块
+  使用 MTE3 `DataCopyPad` 字节粒度写回，标量 GM 读写按 64 字节 cache line 归属分块。
+- **arch35（Ascend 950）**：SIMT 分阶段内核（clear、plan/init、256 行分块前缀与总和扫描、
+  采样、presence、节点分块扫描与总和扫描、map 赋值、局部列转换、按行排序）；使用 SIMT
+  global 写一致性与 `AtomicOr/AtomicMax` 聚合错误与种子映射。
+
+**注意事项：**
+
+- `rowptr/col/idx` 必须同 dtype（int32 或 int64）、同 NPU 设备且为一维张量；`num_neighbors`
+  是 int（不接受 bool），`replace` 是 bool，`seed` 为 `None` 或 `[0, 2**32)` 的 int
+- 运行时校验选中行的 `rowptr` 区间、`idx` 范围和被采样边的 `col` 非负性；非法输入抛
+  `RuntimeError`（`idx`/rowptr/负列号/输出规模超限）
+- `idx` 允许重复；`n_id` 对唯一 `idx` 保证唯一
+- 支持非连续输入（入口自动 `contiguous`）、`torch.inference_mode()` 和非默认 stream
+- 支持 `col` 中大于 `num_nodes - 1` 的非负目标节点：内核先按 `domain = num_nodes` 执行，
+  若检测到目标越界则以 `max(col) + 1` 为新的稠密映射域自动重跑一次；该稠密域受内存限制，
+  当前实现要求不超过 `2^24`（16,777,216）
+- 仅支持前向计算，无 autograd；节点数、边数、查询数和输出边数受 `2^31 - 1` 限制
+- 提供 `arch22` 与 `arch35` 两套原生内核；arch35 目前已在交叉编译验证，待 Ascend 950 实机回归
+
+**使用示例：**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu:0"
+rowptr = torch.tensor([0, 3, 5, 6, 6, 10], dtype=torch.int64, device=device)
+col = torch.tensor([1, 2, 3, 0, 2, 3, 0, 1, 2, 3], dtype=torch.int64, device=device)
+idx = torch.tensor([4, 0, 3], dtype=torch.int64, device=device)
+
+out_rowptr, out_col, n_id, e_id = ops_gnn.sample_adj(
+    rowptr, col, idx, num_neighbors=5, replace=False, seed=123)
+# out_rowptr: 每行采样边偏移（shape [4]）
+# n_id 前 3 项为 idx，其余为升序追加的唯一采样目标节点
+```
+
+**测试与性能：**
+
+```bash
+# 运行 sample_adj 精度测试（arch22）
+PYTHONPATH=python pytest test/sample_adj/arch22/test_sample_adj.py -v
+
+# 运行 sample_adj 性能测试（arch22）
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/sample_adj/arch22/benchmark_sample_adj.py
+
+# arch35（Ascend 950）精度与性能测试；在 A2/A3 机器上由 conftest.py 跳过
+PYTHONPATH=python pytest test/sample_adj/arch35/test_sample_adj.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/sample_adj/arch35/benchmark_sample_adj.py
+```
+
 ---
 
 ## 三、测试指南

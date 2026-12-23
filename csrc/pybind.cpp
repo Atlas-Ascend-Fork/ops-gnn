@@ -27,6 +27,7 @@
 #include "segment_csr/op_host/segment_csr.h"
 #include "segment_logsumexp/op_host/segment_logsumexp.h"
 #include "subgraph/op_host/subgraph.h"
+#include "sample_adj/op_host/sample_adj.h"
 #include "scatter/op_host/scatter.h"
 #include "spmm_csr_hetero/op_host/spmm_csr_hetero.h"
 #include "coo_to_csr/op_host/coo_to_csr.h"
@@ -395,6 +396,17 @@ void BindSubgraph(py::module_& m)
           py::call_guard<py::gil_scoped_release>());
 }
 
+// Adjacency neighbor sampling has a native kernel on both targets, so the
+// binding is shared; each architecture supplies its own host launch path.
+void BindSampleAdj(py::module_& m)
+{
+    m.def("sample_adj", &opsgnn::sample_adj_npu, py::arg("rowptr"), py::arg("col"),
+          py::arg("idx"), py::arg("num_neighbors"), py::arg("replace") = false,
+          py::arg("seed") = 0,
+          "Sample CSR neighbors and build a local adjacency on Ascend NPU",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 // The disjoint-union concatenation has a native kernel on both targets, so the
 // binding is shared; each architecture only supplies its own launch.
 void BindDisjointUnionCoo(py::module_& m)
@@ -701,6 +713,15 @@ void BindArch22Matmul(py::module_& m)
           "Sparse-sparse CSR matrix multiplication (A @ B) on Ascend NPU");
 }
 
+void BindArch22IndexSelect(py::module_& m)
+{
+    m.def("index_select", &opsgnn::index_select, py::arg("src"), py::arg("index"),
+          "Gather elements by index along a flattened dimension-0 (NPU)",
+          py::call_guard<py::gil_scoped_release>());
+    m.def("index_select_scalar", &opsgnn::index_select_scalar, py::arg("src"), py::arg("index"),
+          "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
+}
+
 void BindArch22(py::module_& m)
 {
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
@@ -733,11 +754,7 @@ void BindArch22(py::module_& m)
     m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
           py::arg("op"), "Binary elementwise (array vs scalar) compare to 0/1 on NPU",
           py::call_guard<py::gil_scoped_release>());
-    m.def("index_select", &opsgnn::index_select, py::arg("src"), py::arg("index"),
-          "Gather elements by index along a flattened dimension-0 (NPU)",
-          py::call_guard<py::gil_scoped_release>());
-    m.def("index_select_scalar", &opsgnn::index_select_scalar, py::arg("src"), py::arg("index"),
-          "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
+    BindArch22IndexSelect(m);
     BindArch22Sampling(m);
     BindNeighborSampler(m);
     BindArch22SpmmFamily(m);
@@ -750,6 +767,7 @@ void BindArch22(py::module_& m)
     BindCooIsNonzero(m);
     BindSample(m);
     BindSubgraph(m);
+    BindSampleAdj(m);
     RegisterFps(m);
 }
 
@@ -869,6 +887,7 @@ void BindArch35(py::module_& m)
     BindArch35NeighborSearch(m);
     BindSample(m);
     BindSubgraph(m);
+    BindSampleAdj(m);
 }
 #endif
 

@@ -116,6 +116,7 @@ if _pybind.npu_arch == 'dav-2201':
     from .coo_get_data_and_indices import coo_get_data_and_indices
     from .coo_to_csr import coo_to_csr
     from .subgraph import subgraph
+    from .sample_adj import sample_adj
     from .scatter_std import scatter_std
     from .edge_softmax import edge_softmax, edge_softmax_backward
     from .sddmm_csr import sddmm_csr
@@ -186,6 +187,7 @@ if _pybind.npu_arch == 'dav-2201':
         'coo_get_data_and_indices',
         'coo_to_csr',
         'subgraph',
+        'sample_adj',
         'nearest',
         'update_grad_minmax',
         'backward_segment_cmp',
@@ -247,6 +249,7 @@ else:
     from .random_walk import random_walk
     from .sample import sample
     from .subgraph import subgraph
+    from .sample_adj import sample_adj
     from .scatter import (
         native_available,
         scatter,
@@ -286,6 +289,7 @@ else:
         'random_walk',
         'sample',
         'subgraph',
+        'sample_adj',
         'scatter',
         'scatter_sum',
         'scatter_add',

@@ -4333,6 +4333,125 @@ NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
     python test/subgraph/arch35/benchmark_subgraph.py
 ```
 
+### sample_adj — CSR Adjacency Sampling
+
+**Function Signature:**
+
+```python
+def sample_adj(
+    rowptr: Tensor,
+    col: Tensor,
+    idx: Tensor,
+    num_neighbors: int,
+    replace: bool = False,
+    seed: Optional[int] = None,
+) -> Tuple[Tensor, Tensor, Tensor, Tensor]:
+```
+
+**Parameters:**
+
+| Parameter | Type | I/O | Description |
+|-----------|------|-----|-------------|
+| rowptr | Tensor | Input | 1-D `torch.int32` or `torch.int64` NPU CSR row offsets of length `num_nodes + 1` |
+| col | Tensor | Input | 1-D CSR destination node ids sharing `rowptr`'s dtype and device; values must be non-negative |
+| idx | Tensor | Input | 1-D query node ids sharing `rowptr`'s dtype and device; entries in `[0, num_nodes)` |
+| num_neighbors | int | Input | Maximum sampled edges per row; negative keeps all row edges, otherwise `<= 2^31 - 1` |
+| replace | bool | Input | True samples uniformly with replacement, False without replacement |
+| seed | Optional[int] | Input | Optional deterministic seed in `[0, 2**32)`; `None` draws from the CPU RNG |
+
+**Return Value:**
+
+Returns `(out_rowptr, out_col, n_id, e_id)`; all outputs share the input index
+dtype and NPU device:
+
+- `out_rowptr`: shape `[len(idx) + 1]`, row `i` owns sampled edges in `[out_rowptr[i], out_rowptr[i+1])`
+- `out_col`: local destination node ids of sampled edges, shape `[num_sampled_edges]`
+- `n_id`: local-to-original node mapping; its first `len(idx)` entries equal `idx`;
+  remaining unique sampled target nodes not present in `idx` are appended in
+  ascending original node id order
+- `e_id`: original edge ids in the input `col`, shape `[num_sampled_edges]`
+
+**Description:**
+
+Matches `torch_sparse.sample_adj` / `pyg_lib.sampler.sample_adj`: for every
+query row in `idx`, sample neighbors from CSR row `(rowptr, col)` and build a
+local adjacency matrix in `idx` order. `num_neighbors < 0` keeps every edge of
+the selected row; `replace=True` samples `num_neighbors` edges for a non-empty
+row (zero-degree rows emit no edges); `replace=False` samples
+`min(degree, num_neighbors)` distinct edges via Knuth selection sampling.
+Columns within each row are sorted by local node id and tie-broken by original
+edge id. Query nodes occupy local ids `0..len(idx)-1` (duplicate `idx` entries
+map to the last occurrence, matching upstream behavior); remaining unique
+sampled targets are numbered in ascending original node id order and appended
+to `n_id`.
+
+**Implementation Architecture:**
+
+Both architectures use the same deterministic Mix32 counter hash over (output
+row index, sample index/position, seed) and the same semantic contract:
+
+- **arch22 (A2/A3, `dav-2201`)**: multi-stage Ascend C kernel (row plan, row
+  prefix sum, node init, sampling, presence counting, block prefix, node map,
+  local column translation, UB row sort, large-row fallback sort). Row/edge
+  outputs use byte-granular MTE3 `DataCopyPad` stores, and scalar GM accesses
+  are partitioned on exclusive 64-byte cache lines.
+- **arch35 (Ascend 950)**: staged SIMT kernel (clear, plan/init, 256-row
+  chunked scan and total scan, sampling, presence, node chunked scan and total
+  scan, map assignment, local column translation, per-row sort), using coherent
+  SIMT global stores plus `AtomicOr`/`AtomicMax` for error masks and seed maps.
+
+**Notes:**
+
+- `rowptr`, `col` and `idx` must be 1-D tensors with the same dtype (int32 or
+  int64) on the same NPU; `num_neighbors` is an int (not bool), `replace` is a
+  bool, and `seed` is `None` or an int in `[0, 2**32)`
+- Runtime validation checks selected row `rowptr` ranges, `idx` bounds and
+  non-negative sampled `col` entries; invalid inputs raise `RuntimeError`
+- Duplicate `idx` entries are allowed; `n_id` is unique for unique `idx`
+- Non-contiguous inputs (`contiguous()` normalization), `torch.inference_mode()`
+  and non-default streams are supported
+- Non-negative target ids larger than `num_nodes - 1` are supported: the kernel
+  first runs with dense `domain = num_nodes` and, if it detects a target beyond
+  the domain, reruns once with `domain = max(col) + 1`. The dense domain is
+  bounded by `2^24` (16,777,216) entries
+- Forward only; no autograd. Node, edge, query and output edge counts are
+  bounded by `2^31 - 1`
+- Native kernels are provided for arch22 and arch35; arch35 has passed
+  cross-compilation and awaits Ascend 950 hardware regression
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+device = "npu:0"
+rowptr = torch.tensor([0, 3, 5, 6, 6, 10], dtype=torch.int64, device=device)
+col = torch.tensor([1, 2, 3, 0, 2, 3, 0, 1, 2, 3], dtype=torch.int64, device=device)
+idx = torch.tensor([4, 0, 3], dtype=torch.int64, device=device)
+
+out_rowptr, out_col, n_id, e_id = ops_gnn.sample_adj(
+    rowptr, col, idx, num_neighbors=5, replace=False, seed=123)
+# out_rowptr: sampled edge offsets per row (shape [4])
+# n_id starts with idx, followed by unique sampled target nodes in ascending order
+```
+
+**Tests and Performance:**
+
+```bash
+# Correctness tests (arch22)
+PYTHONPATH=python pytest test/sample_adj/arch22/test_sample_adj.py -v
+
+# Performance benchmark (arch22)
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/sample_adj/arch22/benchmark_sample_adj.py
+
+# arch35 (Ascend 950) correctness and performance; skipped on A2/A3 by conftest.py
+PYTHONPATH=python pytest test/sample_adj/arch35/test_sample_adj.py -v
+NPU_DEVICE_ID=<device_id> PYTHONPATH=python \
+    python test/sample_adj/arch35/benchmark_sample_adj.py
+```
+
 ---
 
 ## Testing Guide
