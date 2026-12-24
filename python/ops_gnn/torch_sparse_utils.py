@@ -41,8 +41,11 @@ except ImportError:
     torch_sparse = None
 
 from ops_gnn import _pybind as _C  # registers the TORCH_LIBRARY blocks
+from .gather_csr import gather_csr as _gather_csr_npu
 from .ind2ptr import _ind2ptr_npu
+from .index_select import index_select as _index_select_npu
 from .ptr2ind import _ptr2ind_npu
+from .segment_csr import segment_csr as _segment_csr_npu
 
 _SUPPORTED_ARCHS = ("dav-2201", "dav-3510")
 if _C.npu_arch not in _SUPPORTED_ARCHS:
@@ -173,6 +176,116 @@ def _set_diag_npu(src, values=None, k: int = 0):
     return src.from_storage(storage)
 
 
+class _GatherCsr(torch.autograd.Function):
+    """Row expansion by CSR pointers with a segment-sum backward kernel."""
+
+    @staticmethod
+    def forward(ctx, src, indptr):
+        ctx.save_for_backward(indptr)
+        return _gather_csr_npu(src, indptr)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        (indptr,) = ctx.saved_tensors
+        return _segment_csr_npu(grad_out, indptr, None, "sum"), None
+
+
+_HAS_NATIVE_INDEX_SELECT = hasattr(_C, "index_select")
+_INDEX_SELECT_DTYPES = (torch.int32, torch.int64, torch.float32, torch.float64)
+
+
+def _select_columns(src, index):
+    if _HAS_NATIVE_INDEX_SELECT:
+        return _index_select_npu(src, index)
+    return torch.index_select(src, 0, index)
+
+
+def _gather_columns(scale, col):
+    """Gather ``scale[col]`` with an optional trailing feature dimension."""
+    original_dtype = scale.dtype
+    work = (scale if original_dtype in _INDEX_SELECT_DTYPES
+            else scale.to(torch.float32))
+    if work.dim() == 1:
+        gathered = _select_columns(work.contiguous(), col.contiguous())
+    else:
+        cols = work.size(0)
+        tail = tuple(work.shape[1:])
+        features = 1
+        for size in tail:
+            features *= size
+        flat_src = work.reshape(cols, features).reshape(-1).contiguous()
+        offsets = torch.arange(features, dtype=col.dtype, device=col.device)
+        flat_index = (col.reshape(-1, 1) * features + offsets).reshape(-1)
+        gathered = _select_columns(flat_src, flat_index.contiguous())
+        gathered = gathered.reshape((col.numel(),) + tail)
+    if gathered.dtype != original_dtype:
+        gathered = gathered.to(original_dtype)
+    return gathered
+
+
+def _sparse_mul_tensor_npu(src, other, inplace):
+    """``torch_sparse.mul`` with a dense row/column scaling vector on NPU."""
+    rowptr, col, value = src.csr()
+    rows, cols = src.sparse_sizes()
+    if other.dim() >= 2 and other.size(0) == rows and other.size(1) == 1:
+        scale = _GatherCsr.apply(other.squeeze(1), rowptr)
+    elif other.dim() >= 2 and other.size(0) == 1 and other.size(1) == cols:
+        # Native index_select only accepts float32/float64/int32/int64. Gather
+        # half/bfloat16 scales in float32 and cast back to preserve upstream
+        # semantics.
+        scale = _gather_columns(other.squeeze(0), col)
+    else:
+        raise ValueError(
+            f"Size mismatch: Expected size ({rows}, 1, ...) or "
+            f"(1, {cols}, ...), but got size {other.size()}.")
+    if value is not None:
+        scale = scale.to(value.dtype)
+        if scale.dim() < value.dim():
+            scale = scale.view(scale.shape + (1,) * (value.dim() - scale.dim()))
+        new_value = value.mul_(scale) if inplace else scale.mul(value)
+    else:
+        new_value = scale
+    if inplace:
+        return src.set_value_(new_value, layout="coo")
+    return src.set_value(new_value, layout="coo")
+
+
+def _install_sparse_mul_frontend() -> None:
+    import importlib
+
+    mul_mod = importlib.import_module("torch_sparse.mul")
+
+    installed_mul = _frontend_state.get("mul")
+    if installed_mul is not None and mul_mod.mul is installed_mul:
+        torch_sparse.mul = installed_mul
+    else:
+        original_mul = mul_mod.mul
+
+        @wraps(original_mul)
+        def sparse_mul(src, other):
+            if src.device().type == "npu" and isinstance(other, torch.Tensor):
+                return _sparse_mul_tensor_npu(src, other, False)
+            return original_mul(src, other)
+
+        mul_mod.mul = torch_sparse.mul = sparse_mul
+        _frontend_state["mul"] = sparse_mul
+
+    installed_mul_ = _frontend_state.get("mul_")
+    if installed_mul_ is not None and mul_mod.mul_ is installed_mul_:
+        torch_sparse.mul_ = installed_mul_
+    else:
+        original_mul_ = mul_mod.mul_
+
+        @wraps(original_mul_)
+        def sparse_mul_(src, other):
+            if src.device().type == "npu" and isinstance(other, torch.Tensor):
+                return _sparse_mul_tensor_npu(src, other, True)
+            return original_mul_(src, other)
+
+        mul_mod.mul_ = torch_sparse.mul_ = sparse_mul_
+        _frontend_state["mul_"] = sparse_mul_
+
+
 def _install_torch_sparse_frontends() -> None:
     if torch_sparse is None:
         return
@@ -193,6 +306,7 @@ def _install_torch_sparse_frontends() -> None:
     if not _ARCH35:
         from .torch_sparse_spmm_arch22 import install_spmm_frontend
         install_spmm_frontend()
+    _install_sparse_mul_frontend()
 
     import torch_sparse.diag as diag
 

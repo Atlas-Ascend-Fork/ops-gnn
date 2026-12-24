@@ -4219,6 +4219,8 @@ Ascend A2/A3（arch22）与 Ascend 950（arch35）均支持 `non_diag_mask` 以�
 
 A2/A3 上 `import ops_gnn` 同时安装 `torch_sparse.spmm`（COO）、`torch_sparse.matmul`、`SparseTensor.spmm/matmul/__matmul__` 以及 `torch.ops.torch_sparse.spmm_sum/spmm_mean` 的 NPU 前端。NPU 路径调用 ops-gnn 原生 CSR 内核（无权输入使用 `spmm_sum_csr`/`unified_spmm_csr`，加权输入使用 `spmm_mul_sum_csr`）；一阶反向对稠密操作数复用 `csr_transpose` 与上述 SpMM 内核，对边权重复用 `sddmm_csr`（`dot` 或 `mul`）。支持的归约为 `sum`/`add`/`mean`，稠密输入为 float16/float32 二维张量，`value` 可为一维或二维；A2/A3 上 `min`/`max` 与高维稠密输入分别抛出 `NotImplementedError` 或 `ValueError`。COO 输入先按行稳定排序转换为 CSR。PyG 的 `spmm` 工具及 GCN/GIN 别名会把 NPU `SparseTensor` 输入路由到该前端，CPU/CUDA 输入保持上游实现。
 
+`torch_sparse.mul` / `mul_` 配合稠密行/列缩放张量时提供 NPU 前端适配：行缩放通过 `ops_gnn.gather_csr` 展开缩放张量，列缩放通过 `ops_gnn.index_select` 收集（float16/bfloat16 缩放张量先转换为 float32 再执行原生收集，随后按 `value.dtype` 转回，无权输入则转回缩放张量 dtype），缩放后的边值返回新的 `SparseTensor`（`mul_` 原地更新）。支持上游 `(rows, 1, ...)` / `(1, cols, ...)` 带特征尾维的缩放形状，二维缩放向量在 `value` 为多维时也可广播到尾部特征维。自动求导覆盖边 `value` 与缩放张量。非 NPU 输入及 SparseTensor × SparseTensor 分支保持上游实现。Ascend 950 构建尚未提供原生 `index_select` 绑定时，列缩放临时回退到 `torch.index_select`。
+
 ### non_diag_mask
 
 ```text
