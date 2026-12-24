@@ -4486,7 +4486,7 @@ neighbor sampling and returns the sampled local subgraph together with global
 node/edge mappings. `neighbor_sample` is an alias of the same implementation.
 
 - `rowptr` / `col`: 1-D int32/int64 CSR (`colptr`/`row` when `csc=True`) on one
-  NPU. `rowptr` has length `N + 1`, is non-decreasing, starts non-negative and
+  NPU. `rowptr` has length `N + 1`, is non-decreasing, starts at zero and
   ends at `col.numel()`; column entries are in `[0, N)`. `seed` is a 1-D tensor
   of seed nodes in `[0, N)` with the same dtype/device.
 - `num_neighbors`: per-hop fanouts (a list or single int); each entry is `-1`
@@ -4529,7 +4529,7 @@ import torch
 import ops_gnn
 
 rowptr = torch.tensor([0, 2, 3, 3], dtype=torch.long, device="npu")
-col = torch.tensor([1, 2, 0, 0], dtype=torch.long, device="npu")
+col = torch.tensor([1, 2, 0], dtype=torch.long, device="npu")
 seed = torch.tensor([0], dtype=torch.long, device="npu")
 row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \
     ops_gnn.neighbor_sampler(rowptr, col, seed, [-1], rng_seed=1)

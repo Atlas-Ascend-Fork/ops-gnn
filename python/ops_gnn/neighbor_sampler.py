@@ -148,7 +148,8 @@ def neighbor_sampler(
     the default draws a fresh seed from the PyTorch CPU RNG.
 
     Args:
-        rowptr: 1-D NPU int32/int64 CSR row pointer of length ``num_nodes + 1``.
+        rowptr: 1-D NPU int32/int64 CSR row pointer of length ``num_nodes + 1``,
+            starting at zero and ending at ``col.numel()``.
         col: 1-D NPU int32/int64 neighbor ids of length ``E``, same dtype/device.
         seed: 1-D NPU seed node ids of the same dtype/device as ``rowptr``.
         num_neighbors: Fanout per hop (a sequence of ints or a single int). Each
@@ -191,7 +192,7 @@ def neighbor_sampler(
         >>> import torch
         >>> import ops_gnn
         >>> rowptr = torch.tensor([0, 2, 3, 3], dtype=torch.long, device='npu')
-        >>> col = torch.tensor([1, 2, 0, 0], dtype=torch.long, device='npu')
+        >>> col = torch.tensor([1, 2, 0], dtype=torch.long, device='npu')
         >>> seed = torch.tensor([0], dtype=torch.long, device='npu')
         >>> row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \\
         ...     ops_gnn.neighbor_sampler(rowptr, col, seed, [-1], rng_seed=1)

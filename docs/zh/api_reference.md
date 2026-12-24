@@ -4066,7 +4066,7 @@ def neighbor_sampler(
 
 对齐 PyG `torch.ops.pyg.neighbor_sample`（`torch_geometric.sampler.NeighborSampler` 的底层原语），在 Ascend A2/A3（arch22 / `dav-2201`）上执行同构图多跳邻居采样，并直接输出采样后的本地子图与全局节点/边映射。`neighbor_sample` 是同实现的别名。
 
-- `rowptr` / `col`：同一 NPU 上的一维 int32/int64 CSR（`csc=True` 时为 CSC 的 `colptr`/`row`）图；`rowptr` 长度 `N+1`，非降、首元素非负、末元素等于 `col.numel()`，列值在 `[0, N)`。`seed` 为同 dtype/device 的一维种子节点，须在 `[0, N)`。
+- `rowptr` / `col`：同一 NPU 上的一维 int32/int64 CSR（`csc=True` 时为 CSC 的 `colptr`/`row`）图；`rowptr` 长度 `N+1`，非降、首元素为 0、末元素等于 `col.numel()`，列值在 `[0, N)`。`seed` 为同 dtype/device 的一维种子节点，须在 `[0, N)`。
 - `num_neighbors`：每跳 fanout 列表（也可传单个 int），每项为 `-1`（保留全部邻居）或非负整数；`replace=True` 时允许重复选边，否则无放回采样。`csc=True` 仅交换输出端点的语义方向，不改变输入邻接表的解释。
 - `edge_weight`：可选一维非负浮点边权重（float16/float32/float64），按权重比例采样；与时间采样互斥。FP64 权重先在 double 精度下按行最大值归一化再转 FP32，避免极小正权重下溢；内核按行最大值缩放避免大权重求和溢出。无放回且 `count < population` 时严格返回 `count` 条不重复边（对齐 pyg-lib）：正权重耗尽后由剩余零权重边补足；有放回时零权重边不会被采中。
 - 时间采样：`node_time`（长度 `N`）或 `edge_time`（长度 `E`）二选一，要求 `disjoint=True` 且每个邻接表按时间升序；`seed_time` 可覆盖种子时间，省略时使用 `node_time[seed]`。`edge_time` 必须提供 `seed_time`；`temporal_strategy` 为 `uniform` 或 `last`。时间采样暂不支持 `edge_weight`。
@@ -4080,7 +4080,7 @@ import torch
 import ops_gnn
 
 rowptr = torch.tensor([0, 2, 3, 3], dtype=torch.long, device="npu")
-col = torch.tensor([1, 2, 0, 0], dtype=torch.long, device="npu")
+col = torch.tensor([1, 2, 0], dtype=torch.long, device="npu")
 seed = torch.tensor([0], dtype=torch.long, device="npu")
 row, col_out, node, edge_id, nodes_per_hop, edges_per_hop = \
     ops_gnn.neighbor_sampler(rowptr, col, seed, [-1], rng_seed=1)
