@@ -1370,6 +1370,80 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 ---
 
+### csr_to_coo — CSR to COO
+
+**Product support:**
+
+- <term>Ascend 950PR&950DT series</term>: supported (native arch35 SIMT kernel)
+- <term>Atlas A3 series</term>: not supported
+- <term>Atlas A2 series</term>: not supported
+
+**Signature:**
+
+```python
+def csr_to_coo(
+    indptr: Tensor,
+    indices: Tensor,
+    data: Optional[Tensor] = None,
+    data_as_order: bool = False,
+) -> Tuple[Tensor, Tensor, Optional[Tensor]]:
+```
+
+**Arguments:**
+
+| Argument | Type | In/Out | Description |
+|------|------|------|------|
+| indptr | Tensor | in | 1-D int32/int64 row pointer of length `num_rows + 1` on the NPU; must start at 0, be non-decreasing and end at `indices.numel()` |
+| indices | Tensor | in | 1-D int32/int64 column ids with the same dtype and device as `indptr` |
+| data | Optional[Tensor] | in | Optional 1-D per-entry int32/int64 values, same dtype, device and length as `indices`; with `data_as_order=True` its values must be a permutation of `[0, nnz)` |
+| data_as_order | bool | in | Whether to use `data` as the destination slot of the output COO (default `False`) |
+
+**Returns**:
+
+`(row, col, data)`: `row` and `col` are 1-D tensors of length `nnz` with the
+dtype of `indices`. With `data_as_order=False` the third element is the supplied
+`data` (or `None` when omitted); with `data_as_order=True` it is always `None`.
+
+**Description**:
+
+Aligned with DGL `aten::CSRToCOO`:
+
+- `data_as_order=False` expands every stored position to its row id; `col` and a supplied `data` are returned without a copy;
+- `data_as_order=True` treats `data[e]` as the destination slot of edge `e` and reorders `(row, col)` accordingly; DGL's data-as-order branch returns an empty data array, so the third element is `None`;
+- with `data_as_order=True` and no `data`, the call falls back to the plain conversion, as in DGL.
+
+**Notes:**
+
+- Ascend 950 (arch35) only; A2/A3 are not supported.
+- int32/int64 indices only; `indptr`, `indices` and `data` must share one dtype and NPU device.
+- `indptr` is validated on the host: it must start at 0, be non-decreasing and end at `indices.numel()`.
+- Duplicate edges are not merged and row ids follow the row-major order of `indptr`. For contiguous inputs `col` and a supplied `data` share storage with the inputs; non-contiguous inputs are copied into temporary contiguous buffers by the host.
+- With `data_as_order=True` and `data`, the output uses `-1` as a sentinel to detect duplicate or out-of-range destinations; any invalid destination raises `RuntimeError`. This branch reads one validation flag back from the device and therefore synchronizes. The plain conversion also synchronizes when a non-contiguous input has to be copied.
+- No autograd support; `data` must not require grad.
+- A small row table with a very high average degree runs edge-parallel (binary search for the row id); otherwise the work is row-parallel. The result depends only on the input, not on the number of AIVs.
+- The DGL `COOMatrix` `row_sorted` / `col_sorted` flags are not tracked.
+
+**Example:**
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 1, 3], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 0, 1], dtype=torch.int64, device="npu")
+row, col, data = ops_gnn.csr_to_coo(indptr, indices)
+print(row)    # tensor([0, 1, 1], device='npu:0')
+print(col)    # tensor([0, 0, 1], device='npu:0')
+print(data)   # None
+
+order = torch.tensor([2, 0, 1], dtype=torch.int64, device="npu")
+row, col, data = ops_gnn.csr_to_coo(indptr, indices, order, True)
+print(row)    # tensor([1, 1, 0], device='npu:0')
+print(col)    # tensor([0, 1, 0], device='npu:0')
+```
+
+---
+
 ### coo_to_csr — COO Edge List to CSR
 
 **Product support:**

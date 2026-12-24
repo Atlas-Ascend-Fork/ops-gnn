@@ -229,6 +229,7 @@ else:
     from .csr_get_row_data import csr_get_row_data
     from .csr_get_row_nnz import csr_get_row_nnz
     from .csr_transpose import csr_transpose
+    from .csr_to_coo import csr_to_coo
     from .fps import fps
     from .bspmm import bspmm
     from .spmm import spmm
@@ -283,6 +284,7 @@ else:
         'csr_get_row_data',
         'csr_get_row_nnz',
         'csr_transpose',
+        'csr_to_coo',
         'fps',
         'graclus_cluster',
         'gather_coo',

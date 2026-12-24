@@ -1287,6 +1287,80 @@ out_indptr, out_indices = ops_gnn.csr_transpose(indptr, indices, 2)
 
 ---
 
+### csr_to_coo — CSR 转 COO
+
+**产品支持情况：**
+
+- <term>Ascend 950PR&950DT系列产品</term>：支持（arch35 原生 SIMT 内核）
+- <term>Atlas A3系列产品</term>：不支持
+- <term>Atlas A2系列产品</term>：不支持
+
+**函数签名：**
+
+```python
+def csr_to_coo(
+    indptr: Tensor,
+    indices: Tensor,
+    data: Optional[Tensor] = None,
+    data_as_order: bool = False,
+) -> Tuple[Tensor, Tensor, Optional[Tensor]]:
+```
+
+**参数说明：**
+
+| 参数 | 类型 | 输入/输出 | 说明 |
+|------|------|------|------|
+| indptr | Tensor | 输入 | 长度 `num_rows + 1` 的 1-D int32/int64 行指针，位于 NPU；须从 0 开始、单调不减、末项等于 `indices.numel()` |
+| indices | Tensor | 输入 | 1-D int32/int64 列号，与 `indptr` 同 dtype、同设备 |
+| data | Optional[Tensor] | 输入 | 可选 1-D 逐条目 int32/int64 数据，与 `indices` 同 dtype、同设备、同长度；`data_as_order=True` 时其值必须是 `[0, nnz)` 的排列 |
+| data_as_order | bool | 输入 | 是否把 `data` 当作输出 COO 的目标槽位，默认 `False` |
+
+**返回值说明**：
+
+返回 `(row, col, data)`：`row`、`col` 是长度 `nnz` 的 1-D 张量，dtype 与
+`indices` 一致。`data_as_order=False` 时第三项为传入的 `data`（未传入时为
+`None`）；`data_as_order=True` 时第三项恒为 `None`。
+
+**功能说明**：
+
+对齐 DGL `aten::CSRToCOO`：
+
+- `data_as_order=False`：按 `indptr` 把每个存储位置展开为行号；`col` 与传入的 `data` 零拷贝返回；
+- `data_as_order=True`：`data[e]` 是边 `e` 在输出 COO 中的目标槽位，按该槽位重排 `(row, col)`；DGL 的 data-as-order 分支返回空 data，因此第三项为 `None`；
+- `data_as_order=True` 且未提供 `data` 时退化为普通转换，与 DGL 一致。
+
+**注意事项**：
+
+- 仅支持 Ascend 950（arch35）；A2/A3 不支持。
+- 仅 int32/int64 索引；`indptr`、`indices`、`data` 必须同 dtype、同 NPU 设备。
+- `indptr` 在 Host 侧校验：首项为 0、末项等于 `indices.numel()`、单调不减。
+- 普通转换不合并重复边；行号按 `indptr` 行优先顺序展开。连续输入时 `col` 与传入的 `data` 直接返回（与输入共享存储）；非连续输入由 Host 拷贝为临时连续缓冲。
+- `data_as_order=True` 且提供 `data` 时，输出使用 `-1` 哨兵检测重复或越界目标；只要存在不合法目标就抛 `RuntimeError`。该分支需要从设备读回校验标记，因此会同步；普通转换在输入非连续时也会因隐式拷贝而同步。
+- 不提供 autograd；`data` 不支持 `requires_grad=True`。
+- 行数较少且平均度数很高时按边并行（二分查找行号），否则按行并行；结果只取决于输入，与 AIV 核数无关。
+- 不跟踪 DGL `COOMatrix` 的 `row_sorted` / `col_sorted` 标志。
+
+**使用示例**：
+
+```python
+import torch
+import ops_gnn
+
+indptr = torch.tensor([0, 1, 3], dtype=torch.int64, device="npu")
+indices = torch.tensor([0, 0, 1], dtype=torch.int64, device="npu")
+row, col, data = ops_gnn.csr_to_coo(indptr, indices)
+print(row)    # tensor([0, 1, 1], device='npu:0')
+print(col)    # tensor([0, 0, 1], device='npu:0')
+print(data)   # None
+
+order = torch.tensor([2, 0, 1], dtype=torch.int64, device="npu")
+row, col, data = ops_gnn.csr_to_coo(indptr, indices, order, True)
+print(row)    # tensor([1, 1, 0], device='npu:0')
+print(col)    # tensor([0, 1, 0], device='npu:0')
+```
+
+---
+
 ### coo_to_csr — COO 边表转 CSR
 
 **产品支持情况：**

@@ -77,6 +77,7 @@
 #else
 #include "gather_coo/op_host/gather_coo.h"
 #include "grid_cluster/op_host/grid_cluster.h"
+#include "csr_to_coo/op_host/csr_to_coo.h"
 #include "random_walk/op_host/random_walk.h"
 #include "segment_max_csr/op_host/segment_max_csr.h"
 #include "radius/op_host/radius.h"
@@ -862,12 +863,21 @@ void BindArch35NeighborSearch(py::module_& m)
 }
 
 
+void BindCsrToCoo(py::module_& m)
+{
+    m.def("csr_to_coo", &opsgnn::CsrToCoo, py::arg("indptr"), py::arg("indices"),
+          py::arg("data") = py::none(), py::arg("data_as_order") = false,
+          "Convert a CSR matrix into COO form on Ascend 950",
+          py::call_guard<py::gil_scoped_release>());
+}
+
 void BindArch35(py::module_& m)
 {
     m.attr("npu_arch") = "dav-3510";
     BindCsrGetData(m);
     BindCsrGetDataAndIndices(m);
     BindCsrGetRowData(m);
+    BindCsrToCoo(m);
     BindSegmentLogSumExp(m);
     m.def("grid_cluster", &opsgnn::grid_cluster_npu,
           py::arg("pos"), py::arg("size"), py::arg("start") = py::none(),
