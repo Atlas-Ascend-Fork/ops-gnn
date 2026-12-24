@@ -67,6 +67,8 @@ def main():
     parser.add_argument("--device", type=int,
                         default=int(os.environ.get("NPU_DEVICE_ID", "0")))
     args = parser.parse_args()
+    if args.iters <= 0 or args.warmup < 0:
+        parser.error("--iters must be positive and --warmup must be nonnegative")
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     torch.npu.set_device(args.device)
