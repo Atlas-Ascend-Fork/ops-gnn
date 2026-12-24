@@ -237,6 +237,7 @@ else:
     from .gather_coo import gather_coo
     from .grid_cluster import grid_cluster
     from .ind2ptr import ind2ptr
+    from .index_select import index_select, index_select_scalar
     from .index_sort import index_sort
     from .matrix_exp import matrix_exp
     from .ptr2ind import ptr2ind
@@ -320,6 +321,8 @@ else:
         'segment_min_coo',
         'segment_max_coo',
         'ind2ptr',
+        'index_select',
+        'index_select_scalar',
         'index_sort',
         'matrix_exp',
         'ptr2ind',

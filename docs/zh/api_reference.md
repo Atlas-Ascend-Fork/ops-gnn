@@ -1114,7 +1114,7 @@ result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
 
 **产品支持情况：**
 
-- <term>Ascend 950PR&950DT系列产品</term>：不支持
+- <term>Ascend 950PR&950DT系列产品</term>：支持
 - <term>Atlas A3系列产品</term>：支持
 - <term>Atlas A2系列产品</term>：支持
 

@@ -37,6 +37,7 @@
 #include "csr_get_row_nnz/op_host/csr_get_row_nnz.h"
 #include "non_diag_mask/op_host/non_diag_mask.h"
 #include "sample/op_host/sample.h"
+#include "index_select/op_host/index_select.h"
 #ifdef OPSGNN_DAV_2201
 #include <torch/csrc/Exceptions.h>
 #include <torch/csrc/autograd/VariableTypeUtils.h>
@@ -60,7 +61,6 @@
 #include "ind2ptr/op_host/ind2ptr.h"
 #include "gather_coo/op_host/gather_coo.h"
 #include "graclus_cluster/op_host/graclus_cluster.h"
-#include "index_select/op_host/index_select.h"
 #include "sddmm_coo/op_host/sddmm_coo.h"
 #include "sddmm_csr/op_host/sddmm_csr.h"
 #include "segment_mm/op_host/segment_mm.h"
@@ -203,6 +203,16 @@ void RegisterNonDiagMaskCompat(py::module_& module)
 {
     module.def("non_diag_mask", &opsgnn::non_diag_mask_npu,
                py::arg("row"), py::arg("col"), py::arg("M"), py::arg("N"), py::arg("k"));
+}
+
+void RegisterIndexSelectCompat(py::module_& module)
+{
+    module.def("index_select", &opsgnn::index_select, py::arg("src"), py::arg("index"),
+               "Gather elements by index along a flattened dimension-0 (NPU)",
+               py::call_guard<py::gil_scoped_release>());
+    module.def("index_select_scalar", &opsgnn::index_select_scalar,
+               py::arg("src"), py::arg("index"),
+               "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
 }
 
 #ifndef OPSGNN_DAV_2201
@@ -713,15 +723,6 @@ void BindArch22Matmul(py::module_& m)
           "Sparse-sparse CSR matrix multiplication (A @ B) on Ascend NPU");
 }
 
-void BindArch22IndexSelect(py::module_& m)
-{
-    m.def("index_select", &opsgnn::index_select, py::arg("src"), py::arg("index"),
-          "Gather elements by index along a flattened dimension-0 (NPU)",
-          py::call_guard<py::gil_scoped_release>());
-    m.def("index_select_scalar", &opsgnn::index_select_scalar, py::arg("src"), py::arg("index"),
-          "Read one element of a 1-D NPU tensor into a 0-dim CPU tensor");
-}
-
 void BindArch22(py::module_& m)
 {
     ops_gnn::sparse::spmm_proof_detail::EnsureObserver();
@@ -754,7 +755,6 @@ void BindArch22(py::module_& m)
     m.def("binary_elewise_l", &opsgnn::binary_elewise_l, py::arg("lhs"), py::arg("scalar"),
           py::arg("op"), "Binary elementwise (array vs scalar) compare to 0/1 on NPU",
           py::call_guard<py::gil_scoped_release>());
-    BindArch22IndexSelect(m);
     BindArch22Sampling(m);
     BindNeighborSampler(m);
     BindArch22SpmmFamily(m);
@@ -928,6 +928,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
     m.def_submodule("experimental");
 #endif
     RegisterNonDiagMaskCompat(m);
+    RegisterIndexSelectCompat(m);
 #ifdef OPSGNN_DAV_2201
     BindCsrTranspose(m);
     BindArch22(m);

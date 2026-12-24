@@ -14,7 +14,7 @@
 #include <cstdint>
 
 #include <c10/core/DeviceGuard.h>
-#include "index_select/op_kernel/arch22/index_select.h"
+#include "index_select/op_kernel/common/index_select_launch.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "torch_npu/csrc/core/npu/NPUStream.h"
 

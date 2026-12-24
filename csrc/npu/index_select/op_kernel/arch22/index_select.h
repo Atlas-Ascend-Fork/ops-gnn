@@ -9,15 +9,5 @@
  */
 
 #pragma once
-#include <acl/acl.h>
-#include "index_select_tiling.h"
 
-namespace opsgnn {
-
-// dst[i] = src[index[i]] for a flat source, with data dtype in
-// {int32, int64, float32, float64} and index dtype in {int32, int64}.
-// Asynchronous on `stream`; returns the launch status.
-aclError IndexSelect(void *src, void *idx, void *dst, const IndexSelectTiling &t,
-                     uint32_t dataDtype, uint32_t indexDtype, aclrtStream stream);
-
-}  // namespace opsgnn
+#include "index_select/op_kernel/common/index_select_launch.h"

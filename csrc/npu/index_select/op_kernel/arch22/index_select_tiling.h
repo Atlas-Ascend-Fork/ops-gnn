@@ -9,34 +9,7 @@
  */
 
 #pragma once
-#include <cstdint>
 
-namespace opsgnn {
-
-// Element types supported by DGL's Ascend IndexSelect. Only these four are
-// dispatched by ATEN_DTYPE_SWITCH, so half/bfloat16 are intentionally absent.
-enum IndexSelectDataDtype : uint32_t {
-    kIndexSelectDataInt32 = 0,
-    kIndexSelectDataInt64 = 1,
-    kIndexSelectDataFloat32 = 2,
-    kIndexSelectDataFloat64 = 3,
-};
-
-// DGL dispatches IdArray through ATEN_ID_TYPE_SWITCH: int32 or int64 only.
-enum IndexSelectIndexDtype : uint32_t {
-    kIndexSelectIndexInt32 = 0,
-    kIndexSelectIndexInt64 = 1,
-};
-
-// arch22-private Host/Kernel protocol for
-// dst[i] = src[index[i]], with a flat source of `srcRows` elements.
-// DGL passes `n` through a device buffer and launches a single block; here the
-// tiling is a kernel argument and the grid spreads over all AIV cores.
-// Rebuild Host and kernel together on any change.
-struct IndexSelectTiling {
-    uint64_t n;            // number of output elements (== index length)
-    uint64_t srcRows;      // flat source element count, for buffer metadata
-    uint32_t usedBlockNum; // AIV blocks requested by the Host
-};
-
-}  // namespace opsgnn
+// Shared tiling and dtype protocol now lives in op_kernel/common so both
+// architectures consume the same host contract.
+#include "index_select/op_kernel/common/index_select_launch.h"

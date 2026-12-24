@@ -1197,7 +1197,7 @@ result = ops_gnn.binary_elewise_l(lhs, 0, 'lt')
 
 **Supported products:**
 
-- <term>Ascend 950PR&950DT products</term>: Not supported
+- <term>Ascend 950PR&950DT products</term>: Supported
 - <term>Atlas A3 products</term>: Supported
 - <term>Atlas A2 products</term>: Supported
 
