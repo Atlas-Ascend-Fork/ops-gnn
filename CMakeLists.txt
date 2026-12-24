@@ -48,6 +48,10 @@ option(OPSGNN_BUILD_EXPERIMENTAL "Build experimental operators" ON)
 # pip evaluates setup.py separately for metadata and wheel creation. Select one
 # version per build, as scripts/build.sh does, and keep the interpreter in $1.
 set(_OPSGNN_WHEEL_COMMAND [=[version=$(BUILD_DOCS=1 "$1" setup.py --version) && export OPSGNN_BUILD_VERSION="$version" && exec "$@"]=])
+set(_OPSGNN_BUILD_TAG "${OPSGNN_BUILD_TAG}")
+if(_OPSGNN_BUILD_TAG STREQUAL "")
+    set(_OPSGNN_BUILD_TAG "$ENV{OPSGNN_BUILD_TAG}")
+endif()
 
 # Without a target selection, build all device variants in isolated directories.
 # The final wheel contains a single Python distribution and the three native pairs.
@@ -101,6 +105,7 @@ if(NOT OPSGNN_SINGLE_TARGET
             COMMAND ${CMAKE_COMMAND} -E env
                 "NPU_ARCH=${_REQUESTED_NPU_ARCH}" "TARGET_NPU_ARCH=" "CANN_TARGET="
                 "OPSGNN_BUILD_EXPERIMENTAL=$<BOOL:${OPSGNN_BUILD_EXPERIMENTAL}>"
+                "OPSGNN_BUILD_TAG=${_OPSGNN_BUILD_TAG}"
                 "OPSGNN_PREBUILT_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
                 "OPSGNN_SOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
                 sh -c "${_OPSGNN_WHEEL_COMMAND}" ops-gnn-wheel
@@ -709,6 +714,7 @@ if(WITH_PYTHON AND OPSGNN_BUILD_WHEEL)
         COMMAND ${CMAKE_COMMAND} -E env
             "NPU_ARCH=${NPU_ARCH}" "CANN_TARGET=${CANN_TARGET}"
             "OPSGNN_BUILD_EXPERIMENTAL=$<BOOL:${OPSGNN_BUILD_EXPERIMENTAL}>"
+            "OPSGNN_BUILD_TAG=${_OPSGNN_BUILD_TAG}"
             "OPSGNN_PREBUILT_DIR=${CMAKE_CURRENT_BINARY_DIR}"
             sh -c "${_OPSGNN_WHEEL_COMMAND}" ops-gnn-wheel
             "${OPSGNN_PYTHON_EXECUTABLE}" -m pip wheel . --no-deps --no-build-isolation

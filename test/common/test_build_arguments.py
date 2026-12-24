@@ -25,7 +25,7 @@ class TestBuildArguments(unittest.TestCase):
         )
 
     def test_missing_option_values(self):
-        for option in ("-t", "--type", "--npu-arch", "--cann-target"):
+        for option in ("-t", "--type", "--npu-arch", "--cann-target", "--build-tag"):
             for suffix in ((), ("--help", "--help"), ("", "--help")):
                 with self.subTest(option=option, suffix=suffix):
                     result = self.run_build(option, *suffix)
@@ -33,7 +33,10 @@ class TestBuildArguments(unittest.TestCase):
                     self.assertIn(f"选项 {option} 缺少参数值", result.stderr)
 
     def test_supplying_values_preserves_help(self):
-        result = self.run_build("--type", "Debug", "--npu-arch", "dav-2201", "--cann-target", "a2", "--help")
+        result = self.run_build(
+            "--type", "Debug", "--npu-arch", "dav-2201", "--cann-target", "a2",
+            "--build-tag", "2", "--help",
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ops-gnn", result.stdout)
 

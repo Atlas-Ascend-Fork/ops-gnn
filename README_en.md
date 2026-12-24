@@ -98,9 +98,12 @@ cd ..
 ### Build Outputs and Target Devices
 
 Running `bash scripts/build.sh python` automatically generates a version in the
-format `0.1.0.dev<YYYYMMDDHHMMSS in Beijing time>`. Set `OPSGNN_BUILD_VERSION`
-to specify a version explicitly. The wheel filename, package metadata, and
-installed `ops_gnn.__version__` use the same version, so uploads require no renaming.
+format `0.1.0.dev<YYYYMMDD in Beijing time>` without a build tag by default.
+Set `OPSGNN_BUILD_VERSION` to specify a version explicitly, and set
+`OPSGNN_BUILD_TAG` or pass `--build-tag` (e.g., `1`, `2`) to add a PEP 427
+wheel build tag (`ops_gnn-<version>-<build_tag>-<tags>.whl`) for rebuilds of
+the same version. The wheel filename, package metadata, and installed
+`ops_gnn.__version__` use the same version, so uploads require no renaming.
 
 All three methods save distributable wheels to `output/whl/`. Methods 1 and 2 also install in
 development mode; Method 3 packages the wheel after building shared libraries.

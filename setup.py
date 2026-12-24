@@ -8,21 +8,38 @@ INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A
 See LICENSE in the root of the software repository for the full text of the License.
 """
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
 
 from setuptools import Distribution, find_packages, setup
+try:
+    from setuptools.command.bdist_wheel import bdist_wheel
+except ImportError:
+    from wheel.bdist_wheel import bdist_wheel
 from setuptools.command.build_py import build_py
 from setuptools.command.develop import develop
 from setuptools.command.editable_wheel import editable_wheel
 
 PACKAGE_VERSION = os.getenv('OPSGNN_BUILD_VERSION') or (
-    '0.1.0.dev' + datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d%H%M%S')
+    '0.1.0.dev' + datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d')
 )
 URL = 'https://gitcode.com/cann/ops-gnn'
 
 BUILD_DOCS = os.getenv('BUILD_DOCS', '0') == '1'
+
+
+def resolve_build_tag():
+    value = os.getenv('OPSGNN_BUILD_TAG', '').strip()
+    if not value:
+        return ''
+    if not re.fullmatch(r'[0-9][0-9A-Za-z_]*', value):
+        raise ValueError(
+            f'Unsupported OPSGNN_BUILD_TAG: {value}; '
+            'must start with a digit and contain only ASCII letters, digits, or underscores'
+        )
+    return value
 
 
 TARGET_ARCHS = {'a2': 'dav-2201', 'a3': 'dav-2201', '950': 'dav-3510'}
@@ -225,6 +242,7 @@ def prepare_native_libraries():
 
 BUILD_TARGETS = resolve_build_targets()
 BUILD_EXPERIMENTAL = resolve_build_experimental()
+BUILD_TAG = resolve_build_tag()
 
 if not BUILD_DOCS:
     prepare_native_libraries()
@@ -248,6 +266,13 @@ if BUILD_EXPERIMENTAL:
         EXPERIMENTAL_PACKAGE_DIR[f'ops_gnn.experimental.{op_name}'] = op_dir
         EXPERIMENTAL_PACKAGES.extend(
             f'ops_gnn.experimental.{op_name}.{name}' for name in find_packages(op_dir))
+
+
+class CannBdistWheel(bdist_wheel):
+    def finalize_options(self):
+        if self.build_number is None and BUILD_TAG:
+            self.build_number = BUILD_TAG
+        super().finalize_options()
 
 
 class CannEditableWheel(editable_wheel):
@@ -308,6 +333,7 @@ setup(
     ext_modules=[],
     distclass=BinaryDistribution,
     cmdclass={
+        'bdist_wheel': CannBdistWheel,
         'build_py': CustomBuildPy,
         'editable_wheel': CannEditableWheel,
         'develop': CannDevelop,

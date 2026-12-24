@@ -14,6 +14,7 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,8 +28,8 @@ KERNEL_LABELS = {"A2": "A2-A3", "A3": "A2-A3", "A2-A3": "A2-A3", "950": "950"}
 BUILD_ENVIRONMENT = (
     "BUILD_DOCS", "NPU_ARCH", "TARGET_NPU_ARCH", "CANN_TARGET", "NPU_SMI_BIN",
     "OPSGNN_PREBUILT_DIR", "OPSGNN_PREBUILT_ROOT", "OPSGNN_SOURCE_ROOT",
-    "OPSGNN_CMAKE_BUILD_TYPE", "OPSGNN_BUILD_VERSION", "OPSGNN_BUILD_EXPERIMENTAL",
-    "CMAKE_BUILD_PARALLEL_LEVEL",
+    "OPSGNN_CMAKE_BUILD_TYPE", "OPSGNN_BUILD_VERSION", "OPSGNN_BUILD_TAG",
+    "OPSGNN_BUILD_EXPERIMENTAL", "CMAKE_BUILD_PARALLEL_LEVEL",
 )
 
 
@@ -161,8 +162,11 @@ class TestPackaging(unittest.TestCase):
         self.assertEqual(len(artifacts), 1)
         return artifacts[0]
 
-    def assert_wheel_contents(self, wheel_path, version, labels):
-        self.assertTrue(wheel_path.name.startswith(f"ops_gnn-{version}-"))
+    def assert_wheel_contents(self, wheel_path, version, labels, build_tag=""):
+        if build_tag:
+            self.assertTrue(wheel_path.name.startswith(f"ops_gnn-{version}-{build_tag}-"))
+        else:
+            self.assertRegex(wheel_path.name, rf"^ops_gnn-{re.escape(version)}-[^0-9]")
         with ZipFile(wheel_path) as archive:
             native_files = {name for name in archive.namelist() if name.endswith(".so")}
             expected = {
@@ -178,6 +182,9 @@ class TestPackaging(unittest.TestCase):
             metadata_path = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
             wheel_metadata = Parser().parsestr(archive.read(metadata_path).decode())
             self.assertEqual(wheel_metadata["Version"], version)
+            wheel_info_path = next(name for name in archive.namelist() if name.endswith(".dist-info/WHEEL"))
+            wheel_info = Parser().parsestr(archive.read(wheel_info_path).decode())
+            self.assertEqual(wheel_info["Build"], build_tag or None)
 
     def test_resolve_build_targets(self):
         cases = [
@@ -346,15 +353,30 @@ class TestPackaging(unittest.TestCase):
                 self.assert_wheel_contents(artifact, module.PACKAGE_VERSION, labels)
 
     def test_nightly_wheel_version_matches_metadata(self):
-        version = "0.1.0.dev20261201203045"
+        version = "0.1.0.dev20261201"
         module, metadata, directory = self.load_setup({"OPSGNN_BUILD_VERSION": version})
         self.write_wheel_fixture(directory)
         artifact = self.build_wheel(module, metadata, directory)
-        self.assert_wheel_contents(artifact, version, ("A2-A3", "950"))
+        self.assert_wheel_contents(artifact, version, ("A2-A3", "950"), build_tag="")
         self.assertEqual(module.PACKAGE_VERSION, version)
+        self.assertEqual(module.BUILD_TAG, "")
+
+        module, metadata, directory = self.load_setup({
+            "OPSGNN_BUILD_VERSION": version,
+            "OPSGNN_BUILD_TAG": "1",
+        })
+        self.write_wheel_fixture(directory)
+        explicit = self.build_wheel(module, metadata, directory)
+        self.assert_wheel_contents(explicit, version, ("A2-A3", "950"), build_tag="1")
+        self.assertEqual(module.BUILD_TAG, "1")
 
         _, metadata, _ = self.load_setup()
-        self.assertRegex(metadata["version"], r"^0\.1\.0\.dev[0-9]{14}$")
+        self.assertRegex(metadata["version"], r"^0\.1\.0\.dev[0-9]{8}$")
+
+    def test_invalid_build_tag_fails(self):
+        for tag in ("abc", "1-2", "+1", "1.2"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.load_setup({"OPSGNN_BUILD_TAG": tag})
 
     def test_experimental_manifests_only_use_selected_targets(self):
         module, _, directory = self.load_setup({"CANN_TARGET": "950"})

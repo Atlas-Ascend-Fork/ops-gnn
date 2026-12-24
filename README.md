@@ -98,8 +98,11 @@ cd ..
 ### 构建产物与目标设备
 
 执行 `bash scripts/build.sh python` 时，自动生成
-`0.1.0.dev<北京时间 YYYYMMDDHHMMSS>` 版本；也可通过 `OPSGNN_BUILD_VERSION`
-显式指定版本。wheel 文件名、包内元数据及安装后的 `ops_gnn.__version__`
+`0.1.0.dev<北京时间 YYYYMMDD>` 版本（默认不带 `build tag`）；也可通过
+`OPSGNN_BUILD_VERSION` 显式指定版本，同一版本重复构建时可通过
+`OPSGNN_BUILD_TAG` 或 `--build-tag` 指定 PEP 427 构建序号（如 `1`、`2`，
+生成 `ops_gnn-<version>-<build_tag>-<tags>.whl`）。
+wheel 文件名、包内元数据及安装后的 `ops_gnn.__version__`
 使用同一版本，上传时无需重命名。
 
 三种方法均将可分发的 wheel 包保存到 `output/whl/`。方法 1、2 同时完成开发模式安装；

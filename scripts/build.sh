@@ -32,6 +32,7 @@ BUILD_TYPE="Release"
 NPU_ARCH="${NPU_ARCH:-${TARGET_NPU_ARCH:-}}"
 CANN_TARGET="${CANN_TARGET:-}"
 OPSGNN_BUILD_EXPERIMENTAL="ON"
+OPSGNN_BUILD_TAG="${OPSGNN_BUILD_TAG:-}"
 INSTALL_PREFIX="${PROJECT_ROOT}/output"
 
 ###############################################################################
@@ -54,6 +55,7 @@ ${BLUE}ops-gnn 构建脚本${NC}
     --npu-arch ARCH      NPU 架构 (dav-3510/dav-2201；dav-2201 覆盖 A2/A3)
                          [默认: arch22 和 arch35 都编译]
     --cann-target TARGET 只编译目标设备 (950/a2/a3)
+    --build-tag TAG      wheel 构建序号 (PEP 427 build tag) [默认: 不设置]
     --no-experimental    不编译 experimental 算子（默认编译）
     -c, --clean          清理构建缓存 (删除 build 和 output 目录)
     -h, --help           显示帮助信息
@@ -128,6 +130,11 @@ while [[ $# -gt 0 ]]; do
             CANN_TARGET="$2"
             shift 2
             ;;
+        --build-tag)
+            require_option_value "$@"
+            OPSGNN_BUILD_TAG="$2"
+            shift 2
+            ;;
         --no-experimental)
             OPSGNN_BUILD_EXPERIMENTAL="OFF"
             shift
@@ -181,6 +188,14 @@ else
     export CANN_TARGET
 fi
 if [ -n "$NPU_ARCH" ]; then export NPU_ARCH; fi
+if [ -n "$OPSGNN_BUILD_TAG" ]; then
+    if [[ ! "$OPSGNN_BUILD_TAG" =~ ^[0-9][0-9A-Za-z_]*$ ]]; then
+        log_error "不支持的 OPSGNN_BUILD_TAG: $OPSGNN_BUILD_TAG（必须以数字开头，仅含 ASCII 字母、数字或下划线）"
+    fi
+    export OPSGNN_BUILD_TAG
+else
+    unset OPSGNN_BUILD_TAG
+fi
 export OPSGNN_BUILD_EXPERIMENTAL
 
 # 本机设备信息仅用于显示与测试，不决定默认编译范围。
@@ -305,7 +320,11 @@ build_python() {
 
     PACKAGE_VERSION=$(BUILD_DOCS=1 "$PYTHON_CMD" setup.py --version)
     export OPSGNN_BUILD_VERSION="$PACKAGE_VERSION"
-    log_info "Python 包版本: $PACKAGE_VERSION"
+    if [ -n "${OPSGNN_BUILD_TAG:-}" ]; then
+        log_info "Python 包版本: $PACKAGE_VERSION (build tag: $OPSGNN_BUILD_TAG)"
+    else
+        log_info "Python 包版本: $PACKAGE_VERSION"
+    fi
 
     # 开发模式安装同时编译原生库并保存可分发的 wheel 包。
     log_info "安装 Python 包到开发模式 (构建类型: $BUILD_TYPE)..."
@@ -322,7 +341,12 @@ build_python() {
     fi
 
     # 显示 wheel 包位置
-    WHL_FILE=$(find "$PROJECT_ROOT/output/whl" -name "ops_gnn-${PACKAGE_VERSION}-*.whl" 2>/dev/null | head -n1)
+    if [ -n "${OPSGNN_BUILD_TAG:-}" ]; then
+        WHL_PATTERN="ops_gnn-${PACKAGE_VERSION}-${OPSGNN_BUILD_TAG}-*.whl"
+    else
+        WHL_PATTERN="ops_gnn-${PACKAGE_VERSION}-[!0-9]*.whl"
+    fi
+    WHL_FILE=$(find "$PROJECT_ROOT/output/whl" -name "$WHL_PATTERN" 2>/dev/null | head -n1)
     if [ -n "$WHL_FILE" ]; then
         log_info "wheel 包生成成功: $WHL_FILE"
     else
