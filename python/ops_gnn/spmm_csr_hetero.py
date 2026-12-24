@@ -222,6 +222,9 @@ def _relation_operands(layout: _RelationLayout, x_list, op):
             raise RuntimeError("copy_rhs requires the edge features in x_list")
         if len(x_list) != len(layout.row_counts):
             raise RuntimeError("copy_rhs needs one edge feature tensor per relation")
+        for value, count in zip(x_list, layout.edge_counts):
+            if value.size(0) != count:
+                raise RuntimeError("copy_rhs requires one feature row per edge in each relation")
         # copy_rhs reads only edge features, but the kernel still resolves the
         # source base of every relation through node_ptr[rel_src_type[r]]. One
         # empty source type keeps every lookup in range; the user-supplied type

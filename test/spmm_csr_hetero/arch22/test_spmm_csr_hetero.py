@@ -426,6 +426,16 @@ def test_reference_rejects_infinity_mismatch(actual, expected):
         check_close(torch.tensor([actual]), torch.tensor([expected]), 1e-5, 1e-6)
 
 
+def test_copy_rhs_checks_each_relation_before_concatenation():
+    from ops_gnn import spmm_csr_hetero_list
+
+    ptr = [torch.tensor([0, 1]), torch.tensor([0, 2])]
+    ids = [torch.tensor([0]), torch.tensor([0, 1])]
+    features = [torch.tensor([1., 2.]), torch.tensor([3.])]
+    with pytest.raises(RuntimeError, match="one feature row per edge"):
+        spmm_csr_hetero_list(ptr, ids, features, [0, 0], [0, 0], op="copy_rhs")
+
+
 def test_reference_issue_example():
     indptr = torch.tensor([0, 1, 2, 0, 2])
     indices = torch.tensor([0, 1, 0, 0])
