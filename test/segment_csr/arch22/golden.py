@@ -83,15 +83,35 @@ def _fold_rows(source, offsets, count, reduce):
     """Fold equally long segments together, preserving source order per lane."""
     total = _initial((offsets.numel(), source.size(-1)), source.dtype, reduce)
     arguments = torch.full(total.shape, -1, dtype=torch.int64)
-    compare = torch.lt if reduce == "min" else torch.gt
+    if reduce in ("sum", "add", "mean") and not source.dtype.is_floating_point:
+        block = 1024
+        for start in range(0, count, block):
+            end = min(start + block, count)
+            idx = offsets[:, None] + torch.arange(start, end, dtype=offsets.dtype)[None, :]
+            total.add_(source[idx].to(total.dtype).sum(dim=1))
+        return total.to(source.dtype), arguments
+    if reduce in ("min", "max"):
+        block = 1024
+        for start in range(0, count, block):
+            end = min(start + block, count)
+            idx = offsets[:, None] + torch.arange(start, end, dtype=offsets.dtype)[None, :]
+            chunk = source[idx].to(total.dtype)
+            if total.is_floating_point():
+                fill = float("inf") if reduce == "min" else float("-inf")
+                clean = torch.where(torch.isnan(chunk), torch.full_like(chunk, fill), chunk)
+                bval, bidx = clean.min(dim=1) if reduce == "min" else clean.max(dim=1)
+                improved = (bval < total) if reduce == "min" else (bval > total)
+                picked = chunk.gather(1, bidx.unsqueeze(1)).squeeze(1)
+                improved = improved & ~torch.isnan(picked)
+            else:
+                bval, bidx = chunk.min(dim=1) if reduce == "min" else chunk.max(dim=1)
+                improved = (bval < total) if reduce == "min" else (bval > total)
+            total = torch.where(improved, bval, total)
+            arguments = torch.where(improved, bidx + start, arguments)
+        return total.to(source.dtype), arguments
     for row in range(count):
         incoming = source[offsets + row].to(total.dtype)
-        if reduce in ("sum", "add", "mean"):
-            total.add_(incoming)
-        else:
-            improved = compare(incoming, total)
-            total = torch.where(improved, incoming, total)
-            arguments.masked_fill_(improved, row)
+        total.add_(incoming)
     return total.to(source.dtype), arguments
 
 

@@ -133,6 +133,27 @@ def _update(result, arg, target, sample, reduce):
         arg[target] = position
 
 
+def _ordered_reduce_vectorized(source, expanded, result, arg, axis, reduce):
+    flat_before = math.prod(source.shape[:axis])
+    src_dim = source.size(axis)
+    flat_after = math.prod(source.shape[axis + 1:])
+    src_v = source.reshape(flat_before, src_dim, flat_after)
+    idx_v = expanded.reshape(flat_before, src_dim, flat_after)
+    res_v = result.reshape(flat_before, result.size(axis), flat_after)
+    arg_v = arg.reshape(flat_before, result.size(axis), flat_after)
+    for pos in range(src_dim):
+        idx_p = idx_v[:, pos:pos + 1, :]
+        val_p = src_v[:, pos:pos + 1, :]
+        cur = res_v.gather(1, idx_p)
+        if reduce == "mul":
+            res_v.scatter_(1, idx_p, cur * val_p)
+        else:
+            improved = (val_p < cur) if reduce == "min" else (val_p > cur)
+            res_v.scatter_(1, idx_p, torch.where(improved, val_p, cur))
+            cur_arg = arg_v.gather(1, idx_p)
+            arg_v.scatter_(1, idx_p, torch.where(improved, torch.full_like(cur_arg, pos), cur_arg))
+
+
 def _ordered_reduce(src, index, options):
     """Evaluate ordered reductions in the CPU source traversal order."""
     out = options.out
@@ -155,11 +176,21 @@ def _ordered_reduce(src, index, options):
     initial = _initial_value(src.dtype, options.reduce)
     if out is None:
         result.fill_(initial)
-    # Row-major reads preserve CPU's observable ordering when src aliases out.
-    for coordinate in product(*(range(size) for size in src.shape)):
-        target = list(coordinate)
-        target[axis] = int(expanded[coordinate])
-        _update(result, arg, tuple(target), (source[coordinate], coordinate[axis]), options.reduce)
+    aliased = (
+        out is not None
+        and (
+            src.untyped_storage().data_ptr() == out.untyped_storage().data_ptr()
+            or index.untyped_storage().data_ptr() == out.untyped_storage().data_ptr()
+        )
+    )
+    if aliased:
+        # Row-major reads preserve CPU's observable ordering when src aliases out.
+        for coordinate in product(*(range(size) for size in src.shape)):
+            target = list(coordinate)
+            target[axis] = int(expanded[coordinate])
+            _update(result, arg, tuple(target), (source[coordinate], coordinate[axis]), options.reduce)
+    else:
+        _ordered_reduce_vectorized(source, expanded, result, arg, axis, options.reduce)
     if out is None and options.reduce != "mul":
         result.masked_fill_(result == initial, 0)
     return result, arg

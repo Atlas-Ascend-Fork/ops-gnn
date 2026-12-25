@@ -34,15 +34,19 @@ def make_arg(shape, m, idtype, generator, pattern="valid"):
     arg = torch.full((n, dim), -1, dtype=idtype)
     if any((pattern == "all_negative", n == 0, dim == 0, m == 0)):
         return arg.reshape(shape)
-    for col in range(dim):
-        if pattern == "column_negative" and col == 0:
-            continue
-        count = min(n, m)
-        if pattern == "some_negative":
-            count = max(1, count * 7 // 8)
-        values = torch.randperm(m, generator=generator)[:count]
-        rows = torch.randperm(n, generator=generator)[:count]
-        arg[rows, col] = values.to(idtype)
+    count = min(n, m)
+    if pattern == "some_negative":
+        count = max(1, count * 7 // 8)
+    start_col = 1 if pattern == "column_negative" else 0
+    active = dim - start_col
+    if active > 0:
+        if m == 1 and n == 1:
+            arg[0, start_col:] = 0
+        else:
+            values = torch.rand((m, active), generator=generator).argsort(dim=0)[:count].to(idtype)
+            rows = torch.rand((n, active), generator=generator).argsort(dim=0)[:count]
+            cols = torch.arange(start_col, dim, dtype=torch.long).unsqueeze(0).expand(count, active)
+            arg[rows, cols] = values
     return arg.reshape(shape)
 
 

@@ -10,6 +10,7 @@
 
 from typing import Tuple
 
+import numpy as np
 import torch
 
 
@@ -19,15 +20,15 @@ def cpu_reference(row: torch.Tensor, col: torch.Tensor) -> bool:
     Mirrors DGL aten::COOHasDuplicate: insert every (row, col) into a set and
     return True as soon as a pair is seen twice. Works for both int32/int64.
     """
-    rows = row.cpu().tolist()
-    cols = col.cpu().tolist()
-    seen = set()
-    for r, c in zip(rows, cols):
-        pair = (r, c)
-        if pair in seen:
-            return True
-        seen.add(pair)
-    return False
+    n = row.numel()
+    if n <= 1:
+        return False
+    r = row.detach().cpu().to(torch.int64).numpy()
+    c = col.detach().cpu().to(torch.int64).numpy()
+    order = np.lexsort((c, r))
+    rs = r[order]
+    cs = c[order]
+    return bool(np.any((rs[:-1] == rs[1:]) & (cs[:-1] == cs[1:])))
 
 
 # Atomic cases used to build the 24/24 table (3 edge classes x 2 dtypes x 4

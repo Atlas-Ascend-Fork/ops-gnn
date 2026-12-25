@@ -8,6 +8,7 @@
 
 """Independent CPU specification of the sample_adj contract."""
 
+import numpy as np
 import torch
 
 _MASK32 = 0xFFFFFFFF
@@ -24,12 +25,25 @@ def mix32(x):
     return (x ^ (x >> 16)) & _MASK32
 
 
+def _mix32_np(x):
+    x = (x + np.uint32(0x9E3779B9)).astype(np.uint32, copy=False)
+    x = ((x ^ (x >> np.uint32(16))) * np.uint32(0x85EBCA6B)).astype(np.uint32, copy=False)
+    x = ((x ^ (x >> np.uint32(13))) * np.uint32(0xC2B2AE35)).astype(np.uint32, copy=False)
+    return (x ^ (x >> np.uint32(16))).astype(np.uint32, copy=False)
+
+
 def _row_edges(row_index, start, degree, num_neighbors, replace, seed):
     if num_neighbors < 0:
         return [start + j for j in range(degree)]
     if degree <= 0:
         return []
     if replace:
+        if num_neighbors >= 256:
+            j = np.arange(num_neighbors, dtype=np.uint32)
+            base = np.uint32((seed ^ ((row_index * 0x9E3779B1) & _MASK32)) & _MASK32)
+            state = _mix32_np(base ^ (j * np.uint32(0x85EBCA77)))
+            local = (state.astype(np.uint64) * np.uint64(degree)) >> np.uint64(32)
+            return local.astype(np.int64) + start
         edges = []
         for j in range(num_neighbors):
             state = mix32(seed ^ ((row_index * 0x9E3779B1) & _MASK32) ^
@@ -57,27 +71,64 @@ def _row_edges(row_index, start, degree, num_neighbors, replace, seed):
     return edges
 
 
+def _collect_row_edges(rp, ci, ii, seed_pos, num_neighbors, replace, seed):
+    row_edges = []
+    sampled_targets = set()
+    ci_np = None
+    for row_index, src in enumerate(ii):
+        start = rp[src]
+        degree = rp[src + 1] - start
+        edges = _row_edges(row_index, start, degree, num_neighbors, replace, seed)
+        row_edges.append(edges)
+        if isinstance(edges, np.ndarray):
+            if ci_np is None:
+                ci_np = np.asarray(ci, dtype=np.int64)
+            targets = np.unique(ci_np[edges]).tolist()
+        else:
+            targets = (ci[edge] for edge in edges)
+        sampled_targets.update(t for t in targets if t not in seed_pos)
+    return row_edges, sampled_targets, ci_np
+
+
+def _pack_reference_numpy(row_edges, ci, ci_np, n, local_map, n_id_list, dtype):
+    if ci_np is None:
+        ci_np = np.asarray(ci, dtype=np.int64)
+    local_map_np = np.full(max(n, max(local_map, default=0) + 1), -1, dtype=np.int64)
+    for k_node, v_local in local_map.items():
+        local_map_np[k_node] = v_local
+    out_rowptr = [0]
+    col_chunks = []
+    eid_chunks = []
+    total = 0
+    for edges in row_edges:
+        e_arr = edges if isinstance(edges, np.ndarray) else np.asarray(edges, dtype=np.int64)
+        if e_arr.size:
+            c_arr = local_map_np[ci_np[e_arr]]
+            order = np.lexsort((e_arr, c_arr))
+            col_chunks.append(c_arr[order])
+            eid_chunks.append(e_arr[order])
+            total += int(e_arr.size)
+        out_rowptr.append(total)
+    out_col = torch.from_numpy(np.concatenate(col_chunks)).to(dtype) if col_chunks else torch.empty(0, dtype=dtype)
+    out_eid = torch.from_numpy(np.concatenate(eid_chunks)).to(dtype) if eid_chunks else torch.empty(0, dtype=dtype)
+    return (
+        torch.tensor(out_rowptr, dtype=dtype),
+        out_col,
+        torch.tensor(n_id_list, dtype=dtype),
+        out_eid,
+    )
+
+
 def reference(rowptr, col, idx, num_neighbors, replace=False, seed=0, dtype=torch.int64):
     """Exact CPU output of the deterministic NPU sample_adj kernel."""
     rp = _as_list(rowptr)
     ci = _as_list(col)
     ii = _as_list(idx)
     n = max(len(rp) - 1, 0)
-    seed_pos = {}
-    for pos, node in enumerate(ii):
-        seed_pos[node] = pos
-
-    row_edges = []
-    sampled_targets = set()
-    for row_index, src in enumerate(ii):
-        start = rp[src]
-        degree = rp[src + 1] - start
-        edges = _row_edges(row_index, start, degree, num_neighbors, replace, seed)
-        row_edges.append(edges)
-        for edge in edges:
-            target = ci[edge]
-            if target not in seed_pos:
-                sampled_targets.add(target)
+    seed_pos = {node: pos for pos, node in enumerate(ii)}
+    row_edges, sampled_targets, ci_np = _collect_row_edges(
+        rp, ci, ii, seed_pos, num_neighbors, replace, seed
+    )
 
     new_nodes = sorted(sampled_targets)
     n_id_list = list(ii) + new_nodes
@@ -85,6 +136,9 @@ def reference(rowptr, col, idx, num_neighbors, replace=False, seed=0, dtype=torc
     clear_count = len(ii)
     for rank, node in enumerate(new_nodes):
         local_map[node] = clear_count + rank
+
+    if any(isinstance(edges, np.ndarray) for edges in row_edges):
+        return _pack_reference_numpy(row_edges, ci, ci_np, n, local_map, n_id_list, dtype)
 
     out_rowptr = [0]
     out_col_list = []

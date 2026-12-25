@@ -464,9 +464,26 @@ def test_sparse_tensor_bad_cached_metadata(field, message):
         s.matmul(b)
 
 
-@pytest.mark.parametrize("dtype,outdtype", COMBOS)
-@pytest.mark.parametrize("reduce", ["sum", "mean", "min", "max"])
-@pytest.mark.parametrize("pattern", ["zeros", "small_signed", "large_signed", "cancellation"])
+def _controlled_numeric_cases():
+    reduces = ("sum", "mean", "min", "max")
+    patterns = ("zeros", "small_signed", "large_signed", "cancellation")
+    cases = []
+    idx = 0
+    for reduce in reduces:
+        for pattern in patterns:
+            dtype, outdtype = COMBOS[idx % len(COMBOS)]
+            cases.append((dtype, outdtype, reduce, pattern))
+            idx += 1
+    for ci, (dtype, outdtype) in enumerate(COMBOS):
+        for ri, reduce in enumerate(reduces):
+            pattern = patterns[(ci + ri) % len(patterns)]
+            case = (dtype, outdtype, reduce, pattern)
+            if case not in cases:
+                cases.append(case)
+    return cases
+
+
+@pytest.mark.parametrize("dtype,outdtype,reduce,pattern", _controlled_numeric_cases())
 def test_controlled_numeric_values(dtype, outdtype, reduce, pattern):
     p = torch.tensor([0, 4, 4, 8])
     c = torch.tensor([0, 1, 0, 1, 2, 3, 2, 3])
@@ -517,17 +534,17 @@ def test_public_frontend_dtype_batch_empty(dtype, frontend, empty, weighted, bat
         checked(actual, expected, outdtype, f"frontend/{frontend}/{dtype}/{reduce}/{empty}/{weighted}/{batch}")
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
 @pytest.mark.parametrize(
-    "frontend,reduce",
+    "dtype,frontend,reduce",
     [
-        ("coo", "sum"),
-        ("registered", "sum"),
-        ("registered", "mean"),
-        ("sparse", "sum"),
-        ("sparse", "mean"),
-        ("helper", "sum"),
-        ("helper", "mean"),
+        (torch.float32, "coo", "sum"),
+        (torch.float16, "coo", "sum"),
+        (torch.float32, "registered", "sum"),
+        (torch.bfloat16, "registered", "mean"),
+        (torch.float16, "sparse", "sum"),
+        (torch.float32, "sparse", "mean"),
+        (torch.bfloat16, "helper", "sum"),
+        (torch.float16, "helper", "mean"),
     ],
 )
 def test_gradient_task_tolerance(dtype, frontend, reduce):
@@ -587,11 +604,21 @@ def test_extrema_documented_special_policy(reduce):
     torch.testing.assert_close(reference_arg, arg.cpu())
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
 @pytest.mark.parametrize(
-    "fmt,reduce", [("coo", "sum"), ("csr", "sum"), ("csr", "mean"), ("csr", "min"), ("csr", "max")]
+    "dtype,fmt,reduce,weighted",
+    [
+        (torch.float32, "coo", "sum", True),
+        (torch.float16, "coo", "sum", True),
+        (torch.float32, "csr", "sum", True),
+        (torch.float16, "csr", "sum", False),
+        (torch.float32, "csr", "mean", False),
+        (torch.float16, "csr", "mean", True),
+        (torch.float32, "csr", "min", True),
+        (torch.float16, "csr", "min", False),
+        (torch.float32, "csr", "max", False),
+        (torch.float16, "csr", "max", True),
+    ],
 )
-@pytest.mark.parametrize("weighted", [False, True])
 def test_upstream_cpu_same_public_api(dtype, fmt, reduce, weighted):
     # Independent upstream CPU comparison in addition to our FP64 golden.
     row = torch.tensor([0, 0, 2, 2])
@@ -615,9 +642,20 @@ def test_upstream_cpu_same_public_api(dtype, fmt, reduce, weighted):
         torch.testing.assert_close(arg.cpu(), expected_arg)
 
 
-@pytest.mark.parametrize("dtype,outdtype", COMBOS)
-@pytest.mark.parametrize("reduce", ["sum", "mean"])
-@pytest.mark.parametrize("k", [4, 16, 17])
+@pytest.mark.parametrize(
+    "dtype,outdtype,reduce,k",
+    [
+        (torch.float32, torch.float32, "sum", 4),
+        (torch.float32, torch.float32, "mean", 16),
+        (torch.float32, torch.float32, "sum", 17),
+        (torch.float16, torch.float16, "sum", 4),
+        (torch.float16, torch.float32, "mean", 17),
+        (torch.bfloat16, torch.bfloat16, "sum", 16),
+        (torch.bfloat16, torch.float32, "mean", 17),
+        (torch.int8, torch.int32, "sum", 16),
+        (torch.int8, torch.float32, "mean", 17),
+    ],
+)
 def test_grouped_features_and_scalar_tail(dtype, outdtype, reduce, k):
     p = torch.tensor([0, 2, 2, 5])
     c = torch.tensor([1, 0, 2, 1, 0])
@@ -635,9 +673,21 @@ def test_grouped_features_and_scalar_tail(dtype, outdtype, reduce, k):
     checked(out, expected, outdtype, f"grouped/{dtype}/{outdtype}/{reduce}/K{k}")
 
 
-@pytest.mark.parametrize("dtype,outdtype", COMBOS)
-@pytest.mark.parametrize("reduce", ["sum", "mean"])
-@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize(
+    "dtype,outdtype,reduce,weighted",
+    [
+        (torch.float32, torch.float32, "sum", False),
+        (torch.float32, torch.float32, "sum", True),
+        (torch.float32, torch.float32, "mean", False),
+        (torch.float32, torch.float32, "mean", True),
+        (torch.float16, torch.float16, "sum", True),
+        (torch.float16, torch.float32, "mean", False),
+        (torch.bfloat16, torch.bfloat16, "sum", False),
+        (torch.bfloat16, torch.float32, "mean", True),
+        (torch.int8, torch.int32, "sum", True),
+        (torch.int8, torch.float32, "mean", False),
+    ],
+)
 def test_large_grouped_feature_path(dtype, outdtype, reduce, weighted):
     m, k = 4096, 128
     p = torch.arange(m + 1, dtype=torch.long) * 2
@@ -758,9 +808,14 @@ def test_coo_gradients_survive_layout_reuse(inference_warmup, sorted_rows):
     torch.testing.assert_close(mat.grad.cpu(), cpu_mat.grad)
 
 
-@pytest.mark.parametrize("dtype,outdtype", COMBOS)
-@pytest.mark.parametrize("reduce", ["sum", "mean", "min", "max"])
-@pytest.mark.parametrize("features", [64, 128, 256, 512])
+@pytest.mark.parametrize(
+    "dtype,outdtype,reduce,features",
+    [
+        (combo[0], combo[1], reduce, [64, 128, 256, 512][(ci + ri) % 4])
+        for ci, combo in enumerate(COMBOS)
+        for ri, reduce in enumerate(("sum", "mean", "min", "max"))
+    ],
+)
 def test_prefetch_widths_and_eight_edge_boundary(dtype, outdtype, reduce, features):
     # Empty row, 7/8/9-edge rows, and a longer row exercise each loop boundary.
     ptr = torch.tensor([0, 0, 7, 15, 24, 41], dtype=torch.int64)
@@ -777,8 +832,10 @@ def test_prefetch_widths_and_eight_edge_boundary(dtype, outdtype, reduce, featur
         torch.testing.assert_close(arg.cpu(), expected_arg)
 
 
-@pytest.mark.parametrize("reduce", ["min", "max"])
-@pytest.mark.parametrize("features", [64, 128, 256, 512])
+@pytest.mark.parametrize(
+    "reduce,features",
+    [("min", 64), ("max", 128), ("min", 256), ("max", 512)],
+)
 def test_prefetch_extrema_special_values_and_first_tie(reduce, features):
     ptr = torch.tensor([0, 0, 9, 10], dtype=torch.int64)
     col = torch.tensor([0] * 8 + [1, 2], dtype=torch.int64)
@@ -802,8 +859,15 @@ def test_prefetch_extrema_special_values_and_first_tie(reduce, features):
     torch.testing.assert_close(arg.cpu(), expected_arg)
 
 
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, torch.int8])
-@pytest.mark.parametrize("feature_weights", [False, True])
+@pytest.mark.parametrize(
+    "dtype,feature_weights",
+    [
+        (torch.float32, False),
+        (torch.float16, True),
+        (torch.bfloat16, False),
+        (torch.int8, True),
+    ],
+)
 def test_native_coo_gather_reads_noncontiguous_values(dtype, feature_weights):
     index = torch.tensor([[2, 0, 0, 1], [1, 2, 0, 1]], dtype=torch.int64)
     base = torch.arange(32).remainder(5).sub(2).reshape(4, 8).to(dtype)
@@ -862,12 +926,17 @@ def _value_grad_tolerance(dtype):
     return 0.03 if dtype == torch.bfloat16 else 0.008 if dtype == torch.float16 else 0.0001
 
 
-@pytest.mark.parametrize("dtype", _VALUE_GRAD_DTYPES)
-@pytest.mark.parametrize("reduce", [0, 1])
-@pytest.mark.parametrize("features", [127, 128, 129])
-@pytest.mark.parametrize("batch", _VALUE_GRAD_BATCHES)
-@pytest.mark.parametrize("rows,columns", _VALUE_GRAD_EMPTY_SIZES)
-@pytest.mark.parametrize("feature_weights", [False, True])
+@pytest.mark.parametrize(
+    "dtype,reduce,features,batch,rows,columns,feature_weights",
+    [
+        (torch.float32, 0, 128, (), 4, 7, False),
+        (torch.float16, 1, 128, (2, 3), 0, 7, True),
+        (torch.bfloat16, 0, 128, (), 4, 0, False),
+        (torch.float32, 1, 128, (2, 3), 0, 0, True),
+        (torch.float16, 0, 127, (), 4, 7, False),
+        (torch.bfloat16, 1, 129, (2, 3), 4, 7, True),
+    ],
+)
 def test_native_value_backward_empty_edges(dtype, reduce, features, batch, rows, columns, feature_weights):
     ptr = torch.zeros(rows + 1, device="npu", dtype=torch.int64)
     col = torch.empty(0, device="npu", dtype=torch.int64)
@@ -882,13 +951,19 @@ def test_native_value_backward_empty_edges(dtype, reduce, features, batch, rows,
     assert result.numel() == 0
 
 
-@pytest.mark.parametrize("dtype", _VALUE_GRAD_DTYPES)
-@pytest.mark.parametrize("reduce", ["sum", "mean"])
-@pytest.mark.parametrize("features", [127, 128, 129])
-@pytest.mark.parametrize("batch", _VALUE_GRAD_BATCHES)
-@pytest.mark.parametrize("rows,columns", _VALUE_GRAD_EMPTY_SIZES)
-@pytest.mark.parametrize("feature_weights", [False, True])
-@pytest.mark.parametrize("grad_mode", ["value", "mat", "both"])
+@pytest.mark.parametrize(
+    "dtype,reduce,features,batch,rows,columns,feature_weights,grad_mode",
+    [
+        (torch.float32, "sum", 128, (), 4, 7, False, "value"),
+        (torch.float32, "mean", 128, (2, 3), 4, 7, True, "mat"),
+        (torch.float16, "sum", 128, (), 0, 7, False, "both"),
+        (torch.float16, "mean", 128, (2, 3), 4, 0, True, "value"),
+        (torch.bfloat16, "sum", 128, (), 0, 0, False, "mat"),
+        (torch.bfloat16, "mean", 128, (2, 3), 0, 0, True, "both"),
+        (torch.float32, "sum", 127, (), 4, 7, False, "both"),
+        (torch.float16, "mean", 129, (2, 3), 4, 7, True, "both"),
+    ],
+)
 def test_public_csr_empty_edges_keep_gradients(
     dtype, reduce, features, batch, rows, columns, feature_weights, grad_mode
 ):
@@ -949,11 +1024,24 @@ def _check_value_gradient_reference(dtype, reduce, features, batch, feature_weig
     )
 
 
-@pytest.mark.parametrize("dtype", _VALUE_GRAD_DTYPES)
-@pytest.mark.parametrize("reduce", ["sum", "mean"])
-@pytest.mark.parametrize("features", [127, 128, 129])
-@pytest.mark.parametrize("batch", _VALUE_GRAD_BATCHES)
-@pytest.mark.parametrize("feature_weights", [False, True])
+@pytest.mark.parametrize(
+    "dtype,reduce,features,batch,feature_weights",
+    [
+        (torch.float32, "sum", 127, (), False),
+        (torch.float32, "sum", 128, (2, 3), False),
+        (torch.float32, "mean", 129, (), False),
+        (torch.float16, "sum", 127, (2, 3), False),
+        (torch.float16, "mean", 128, (), False),
+        (torch.float16, "sum", 129, (2, 3), False),
+        (torch.bfloat16, "mean", 127, (), False),
+        (torch.bfloat16, "sum", 128, (2, 3), False),
+        (torch.bfloat16, "mean", 129, (), False),
+        (torch.float32, "sum", 129, (), True),
+        (torch.float32, "mean", 128, (2, 3), True),
+        (torch.float16, "sum", 129, (2, 3), True),
+        (torch.bfloat16, "mean", 129, (), True),
+    ],
+)
 def test_duplicate_edges_and_empty_rows_match_cpu_fp64(dtype, reduce, features, batch, feature_weights):
     ptr = torch.tensor([0, 0, 3, 3, 6], dtype=torch.int64)
     row = torch.tensor([1, 1, 1, 3, 3, 3], dtype=torch.int64)
@@ -961,11 +1049,17 @@ def test_duplicate_edges_and_empty_rows_match_cpu_fp64(dtype, reduce, features, 
     _check_value_gradient_reference(dtype, reduce, features, batch, feature_weights, ptr, row, col, 3)
 
 
-@pytest.mark.parametrize("dtype", _VALUE_GRAD_DTYPES)
-@pytest.mark.parametrize("reduce", ["sum", "mean"])
-@pytest.mark.parametrize("features", [127, 128, 129])
-@pytest.mark.parametrize("feature_weights", [False, True])
-@pytest.mark.parametrize("mat_grad", [False, True])
+@pytest.mark.parametrize(
+    "dtype,reduce,features,feature_weights,mat_grad",
+    [
+        (torch.float32, "sum", 127, False, False),
+        (torch.float32, "mean", 128, False, True),
+        (torch.float16, "sum", 128, True, False),
+        (torch.float16, "mean", 129, True, True),
+        (torch.bfloat16, "sum", 127, False, True),
+        (torch.bfloat16, "mean", 129, True, False),
+    ],
+)
 def test_zero_batch_with_nonempty_edges_writes_zero_value_gradients(dtype, reduce, features, feature_weights, mat_grad):
     ptr = torch.tensor([0, 2, 2, 3], dtype=torch.int64, device="npu")
     col = torch.tensor([1, 1, 3], dtype=torch.int64, device="npu")

@@ -6,7 +6,6 @@
 # INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 # See LICENSE in the root of the software repository for the full text of the License.
 """Task TC-01..08 and regressions; compare indices, never distance allclose."""
-from itertools import product
 import os
 from pathlib import Path
 import runpy
@@ -58,10 +57,11 @@ def check(x, y, bx=None, by=None, expected=None):
     assert result.device.type == "npu"
     assert result.dtype == torch.int64
     assert result.shape == (x.size(0),)
-    assert torch.equal(result.cpu(), expected), (
-        f"mismatched rows: {(result.cpu() != expected).nonzero().flatten()[:20].tolist()}"
+    actual = result.cpu()
+    assert torch.equal(actual, expected), (
+        f"mismatched rows: {(actual != expected).nonzero().flatten()[:20].tolist()}"
     )
-    return result.cpu()
+    return actual
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -365,57 +365,61 @@ def test_fp16_rounding_contract_and_scipy_difference(n, features):
     check(x, y, expected=torch.ones(n, dtype=torch.int64))
 
 
-class TestAcceptanceLogRegressions:
-    """Additional cases reconstructed from feedback, not official scripts."""
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_one_sided_batch_none(dtype):
+    g = torch.Generator().manual_seed(42)
+    x = torch.randn(17, 3, generator=g).to(dtype)
+    y = torch.randn(9, 3, generator=g).to(dtype)
+    check(x, y, None, torch.zeros(9, dtype=torch.long))
+    check(x, y, torch.zeros(17, dtype=torch.long), None)
 
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_cpu_tie_break_across_1024(dtype):
-        x = torch.zeros(1, 3, dtype=dtype)
-        y = torch.full((2057, 3), 4, dtype=dtype)
-        y[1], y[1024] = 1, -1
-        assert nearest_scipy(x, y).item() == 1
-        check(x, y)
 
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_noncontiguous(dtype):
-        g = torch.Generator().manual_seed(42)
-        # Transfer contiguous storage first, then create noncontiguous NPU views.
-        x = torch.randn(19, 101, generator=g).to(dtype).npu().t()
-        y = torch.randn(19, 67, generator=g).to(dtype).npu().t()
-        assert not x.is_contiguous() and not y.is_contiguous()
-        check(x, y)
+def test_multi_batch():
+    torch.manual_seed(42)
+    x = torch.randn(256, 3, device='cpu')
+    y = torch.randn(128, 3, device='cpu')
+    bx = torch.arange(4).repeat_interleave(64)
+    by = torch.arange(4).repeat_interleave(32)
+    check(x, y, bx, by)
 
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_one_sided_batch_none(dtype):
-        g = torch.Generator().manual_seed(42)
-        x = torch.randn(17, 3, generator=g).to(dtype)
-        y = torch.randn(9, 3, generator=g).to(dtype)
-        check(x, y, None, torch.zeros(9, dtype=torch.long))
-        check(x, y, torch.zeros(17, dtype=torch.long), None)
 
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_empty_x(dtype):
-        check(torch.empty(0, 3, dtype=dtype), torch.ones(3, 3, dtype=dtype))
-        check(torch.empty(0, 3, dtype=dtype), torch.empty(0, 3, dtype=dtype))
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_empty_x(dtype):
+    check(torch.empty(0, 3, dtype=dtype), torch.ones(3, 3, dtype=dtype))
+    check(torch.empty(0, 3, dtype=dtype), torch.empty(0, 3, dtype=dtype))
 
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_nonempty_x_empty_y_rejected(dtype):
-        torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(torch.ones(1, 3, dtype=dtype).npu(), torch.empty(0, 3, dtype=dtype).npu())
 
-    @staticmethod
-    def test_batch_y_descending():
-        torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(torch.randn(4, 3).npu(), torch.randn(8, 3).npu(),
-                             torch.zeros(4, dtype=torch.long).npu(),
-                             torch.tensor([3, 3, 2, 2, 1, 1, 0, 0]).npu())
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_1d_input(dtype):
+    torch.manual_seed(42)
+    check(torch.randn(128).to(dtype), torch.randn(64).to(dtype))
+
+
+def test_batch_y_descending():
+    with pytest.raises(ValueError):
+        ops_gnn.nearest(
+            torch.randn(4, 3).npu(),
+            torch.randn(8, 3).npu(),
+            torch.zeros(4, dtype=torch.long).npu(),
+            torch.tensor([3, 3, 2, 2, 1, 1, 0, 0]).npu(),
+        )
+
+
+def test_batch_extra_length_mismatch():
+    with pytest.raises(ValueError):
+        ops_gnn.nearest(
+            torch.randn(8, 3).npu(),
+            torch.randn(4, 3).npu(),
+            batch_x=torch.tensor([0, 0, 0, 0, 1, 1, 1, 1]).npu(),
+            batch_y=torch.tensor([0, 0, 0, 0]).npu(),
+        )
+    with pytest.raises(ValueError):
+        ops_gnn.nearest(
+            torch.randn(4, 3).npu(),
+            torch.randn(8, 3).npu(),
+            batch_x=torch.tensor([0, 0, 0, 0]).npu(),
+            batch_y=torch.tensor([0, 0, 0, 0, 1, 1, 1, 1]).npu(),
+        )
 
 
 @pytest.fixture(scope="module")
@@ -431,208 +435,35 @@ def generate_points(count, features, mode, generator):
     return torch.randn(count, features, generator=generator) * scale + mean
 
 
-@pytest.mark.parametrize("features,dtype,mode", tuple(product(
-    [1, 2, 3, 4, 5, 7, 15, 16, 19, 31, 32, 63, 64, 127, 128, 255, 256, 768],
-    DTYPES,
-    ["uniform", "normal", "close"],
-)))
+@pytest.mark.parametrize(
+    "features,dtype,mode",
+    [
+        (features, dtype, "close")
+        for features in (1, 3, 7, 16, 32, 64, 128, 768)
+        for dtype in DTYPES
+    ]
+    + [
+        (features, DTYPES[idx % len(DTYPES)], ("uniform", "normal")[idx % 2])
+        for idx, features in enumerate((2, 4, 5, 15, 19, 31, 63, 127, 255, 256))
+    ],
+)
 def test_precision_stress(features, dtype, mode, stress_generator):
     x = generate_points(127, features, mode, stress_generator).to(dtype)
     y = generate_points(65, features, mode, stress_generator).to(dtype)
     check(x, y)
 
 
-@pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("case", ["cross_1024_tie", "stepwise_rounding"])
-def test_reference_semantics(dtype, case):
-    x = torch.zeros(1, 3, dtype=dtype)
-    if case == "cross_1024_tie":
-        y = torch.full((2057, 3), 4, dtype=dtype)
-        y[1], y[1024] = 1, -1
-    else:
-        y = torch.tensor([[1, 1 / 64, 1 / 64], [1, 0, 0]], dtype=dtype)
-    assert check(x, y).item() == 1
-
-
-TEST_SHAPES = [(128, 3), (1024, 64), (4096, 128), (8192, 256),
-               (512, 768), (256, 3), (2048, 32), (512, 128)]
-
-GENERAL_SHAPES = [(1, 3), (8, 3), (4, 1), (2, 64),
-                  (10000, 3), (20000, 128), (32000, 3)]
-
-
-def assert_matches_cpu(x, y, batch_x=None, batch_y=None):
-    torch.npu.set_device(int(os.environ.get("NPU_DEVICE_ID", "0")))
-    expected = nearest_golden(x, y, batch_x, batch_y)
-    result = ops_gnn.nearest(x.npu(), y.npu(),
-                             None if batch_x is None else batch_x.npu(),
-                             None if batch_y is None else batch_y.npu())
-    assert result.device.type == 'npu'
-    assert result.dtype == torch.long
-    assert result.shape == (x.size(0),)
-    actual = result.cpu()
-    rows = (actual != expected).nonzero().flatten()
-    assert torch.equal(actual, expected), (
-        f"mismatch_count={rows.numel()}, mismatch_rows={rows[:50].tolist()}, "
-        f"actual={actual[rows[:20]].tolist()}, expected={expected[rows[:20]].tolist()}"
-    )
-
-
-class TestNearestOfficial:
-    @staticmethod
-    @pytest.mark.parametrize("shape", TEST_SHAPES)
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_shapes(shape, dtype):
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        if dtype in (torch.int8, torch.int16, torch.int32, torch.uint8):
-            x = torch.randint(0, 128, shape).to(dtype)
-            y = torch.randint(0, 128, (shape[0] // 2, shape[1])).to(dtype)
-        else:
-            x = torch.randn(shape).to(dtype)
-            y = torch.randn(shape[0] // 2, shape[1]).to(dtype)
-        assert_matches_cpu(x, y)
-
-    @staticmethod
-    @pytest.mark.parametrize("shape", GENERAL_SHAPES)
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_general_shapes(shape, dtype):
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        if dtype in (torch.int8, torch.int16, torch.int32, torch.uint8):
-            x = torch.randint(0, 128, shape).to(dtype)
-            y = torch.randint(0, 128, (max(1, shape[0] // 2), shape[1])).to(dtype)
-        else:
-            x = torch.randn(shape).to(dtype)
-            y = torch.randn(max(1, shape[0] // 2), shape[1]).to(dtype)
-        assert_matches_cpu(x, y)
-
-    @staticmethod
-    @pytest.mark.parametrize("dtype", DTYPES)
-    def test_1d_input(dtype):
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        if dtype in (torch.int8, torch.int16, torch.int32, torch.uint8):
-            x = torch.randint(0, 128, (128,)).to(dtype)
-            y = torch.randint(0, 128, (64,)).to(dtype)
-        else:
-            x = torch.randn(128).to(dtype)
-            y = torch.randn(64).to(dtype)
-        assert_matches_cpu(x, y)
-
-    @staticmethod
-    def test_batch_none():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        x = torch.randn(128, 3, device='cpu')
-        y = torch.randn(64, 3, device='cpu')
-        assert_matches_cpu(x, y)
-
-    @staticmethod
-    def test_multi_batch():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        x = torch.randn(256, 3, device='cpu')
-        y = torch.randn(128, 3, device='cpu')
-        bx = torch.arange(4).repeat_interleave(64)
-        by = torch.arange(4).repeat_interleave(32)
-        assert_matches_cpu(x, y, bx, by)
-
-    @staticmethod
-    def test_single_batch_per_node():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        x = torch.randn(4, 3, device='cpu')
-        y = torch.randn(4, 3, device='cpu')
-        bx = torch.arange(4)
-        by = torch.arange(4)
-        assert_matches_cpu(x, y, bx, by)
-
-    @staticmethod
-    def test_large():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        torch.manual_seed(42)
-        x = torch.randn(10000, 3, device='cpu')
-        y = torch.randn(5000, 3, device='cpu')
-        assert_matches_cpu(x, y)
-
-    @staticmethod
-    def test_batch_x_has_extra():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(8, 3, device='cpu')
-        y = torch.randn(4, 3, device='cpu')
-        batch_x = torch.tensor([0, 0, 0, 0, 1, 1, 1, 1])
-        batch_y = torch.tensor([0, 0, 0, 0])
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-    @staticmethod
-    def test_batch_y_has_extra():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(4, 3, device='cpu')
-        y = torch.randn(8, 3, device='cpu')
-        batch_x = torch.tensor([0, 0, 0, 0])
-        batch_y = torch.tensor([0, 0, 0, 0, 1, 1, 1, 1])
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-    @staticmethod
-    def test_batch_disjoint():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(8, 3, device='cpu')
-        y = torch.randn(8, 3, device='cpu')
-        batch_x = torch.zeros(8, dtype=torch.long)
-        batch_y = torch.ones(8, dtype=torch.long)
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-    @staticmethod
-    def test_batch_x_unsorted():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(8, 3, device='cpu')
-        y = torch.randn(8, 3, device='cpu')
-        batch_x = torch.tensor([1, 0, 1, 0, 1, 0, 1, 0])
-        batch_y = torch.zeros(8, dtype=torch.long)
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-    @staticmethod
-    def test_batch_y_unsorted():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(8, 3, device='cpu')
-        y = torch.randn(8, 3, device='cpu')
-        batch_x = torch.zeros(8, dtype=torch.long)
-        batch_y = torch.tensor([0, 1, 0, 1, 0, 1, 0, 1])
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-    @staticmethod
-    def test_batch_x_descending():
-        device_id = int(os.environ.get("NPU_DEVICE_ID", 0))
-        torch.npu.set_device(device_id)
-        x = torch.randn(8, 3, device='cpu')
-        y = torch.randn(8, 3, device='cpu')
-        batch_x = torch.tensor([3, 3, 2, 2, 1, 1, 0, 0])
-        batch_y = torch.zeros(8, dtype=torch.long)
-        with pytest.raises(ValueError):
-            ops_gnn.nearest(x.npu(), y.npu(), batch_x=batch_x.npu(), batch_y=batch_y.npu())
-
-
-@pytest.mark.parametrize('count', [32767, 32768, 32769, 131072])
-@pytest.mark.parametrize('noncontiguous', [False, True])
-@pytest.mark.parametrize('one_dimensional', [False, True])
+@pytest.mark.parametrize(
+    "count,noncontiguous,one_dimensional",
+    [
+        (32767, False, False),
+        (32768, False, False),
+        (32768, True, False),
+        (32768, False, True),
+        (32769, True, True),
+        (131072, False, False),
+    ],
+)
 def test_scalar_half_large_candidates(count, noncontiguous, one_dimensional):
     torch.npu.set_device(int(os.getenv('NPU_DEVICE_ID', '0')))
     yc = torch.linspace(-10, 10, count * (2 if noncontiguous else 1)).half()

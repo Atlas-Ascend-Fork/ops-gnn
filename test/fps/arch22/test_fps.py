@@ -29,7 +29,7 @@ def _select_npu_device():
 @pytest.fixture(autouse=True)
 def _fixed_seed():
     torch.manual_seed(42)
-    torch.set_num_threads(1)
+    torch.set_num_threads(_shared.resolve_num_threads())
 
 
 class TestFps(_shared.TestFps):

@@ -261,14 +261,20 @@ def _assert_selected_sequence(state: _SequenceCheck) -> None:
         if not (chosen_local[0] == starts[batch_id]):
             raise AssertionError(f"batch {batch_id}: first index {chosen_local[0]} != {starts[batch_id]}")
         segment = src_cpu.index_select(0, indices)
-        distance = _point_distances(segment, chosen_local[0])
+        buf = torch.empty_like(segment)
+        current = torch.empty(segment.size(0), dtype=segment.dtype)
+        torch.sub(segment, segment[chosen_local[0]], out=buf)
+        buf.mul_(buf)
+        distance = buf.sum(dim=1)
         for step in range(1, count):
             expected = int(distance.argmax())
             if not (chosen_local[step] == expected):
                 raise AssertionError(f"batch {batch_id} step {step}: selected local index "
                 f"{chosen_local[step]} != CPU argmax {expected}")
-            current = _point_distances(segment, chosen_local[step])
-            distance = torch.minimum(distance, current)
+            torch.sub(segment, segment[chosen_local[step]], out=buf)
+            buf.mul_(buf)
+            torch.sum(buf, dim=1, out=current)
+            torch.minimum(distance, current, out=distance)
     if not (offset == actual_cpu.numel()):
         raise AssertionError()
 

@@ -80,10 +80,18 @@ def _select_npu_device():
         assert_loaded_from(expected_root)
 
 
+def resolve_num_threads():
+    cap = min(16, os.cpu_count() or 1)
+    raw = os.environ.get("OMP_NUM_THREADS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return min(int(raw), cap)
+    return min(torch.get_num_threads(), cap)
+
+
 @pytest.fixture(autouse=True)
 def _fixed_seed():
     torch.manual_seed(42)
-    torch.set_num_threads(1)
+    torch.set_num_threads(resolve_num_threads())
 
 
 def _check(actual, src, **kwargs):

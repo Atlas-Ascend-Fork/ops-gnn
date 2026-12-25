@@ -69,24 +69,41 @@ def _mean_in_source_type(total, count):
     return total.long().div(divisor.long(), rounding_mode="trunc").to(total.dtype)
 
 
+def _extreme_best(values, dim, reduce):
+    is_min = reduce == "min"
+    if values.dtype.is_floating_point:
+        fill = float("inf") if is_min else float("-inf")
+        clean = torch.where(torch.isnan(values), torch.full_like(values, fill), values)
+        best_val, best_idx = clean.min(dim=dim) if is_min else clean.max(dim=dim)
+        picked = values.gather(dim, best_idx.unsqueeze(dim)).squeeze(dim)
+        return best_val, best_idx, ~torch.isnan(picked)
+    best_val, best_idx = values.min(dim=dim) if is_min else values.max(dim=dim)
+    return best_val, best_idx, torch.ones_like(best_idx, dtype=torch.bool)
+
+
 def _fold_segment(rows, initial, positions, reduce):
     dtype = rows.dtype
     work_dtype = torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
+    count = rows.size(0)
+    if reduce in ("sum", "mean") and not dtype.is_floating_point:
+        result = (initial.to(work_dtype) + rows.to(work_dtype).sum(dim=0)).to(dtype)
+        if reduce == "mean":
+            result = _mean_in_source_type(result, count)
+        return result, torch.full(initial.shape, -1, dtype=torch.int64)
+    if reduce in ("min", "max"):
+        init_w = initial.to(work_dtype)
+        best_val, best_idx, valid = _extreme_best(rows.to(work_dtype), 0, reduce)
+        improved = ((best_val < init_w) if reduce == "min" else (best_val > init_w)) & valid
+        result = torch.where(improved, best_val, init_w).to(dtype)
+        first = torch.where(improved, positions[best_idx], torch.full_like(best_idx, -1))
+        return result, first
     accumulator = initial.to(work_dtype).clone()
-    first = torch.full(initial.shape, -1, dtype=torch.int64)
-    compare = torch.lt if reduce == "min" else torch.gt
-    for offset in range(rows.size(0)):
-        incoming = rows[offset].to(work_dtype)
-        if reduce in ("sum", "mean"):
-            accumulator.add_(incoming)
-        else:
-            improved = compare(incoming, accumulator)
-            accumulator[improved] = incoming[improved]
-            first[improved] = positions[offset]
+    for offset in range(count):
+        accumulator.add_(rows[offset].to(work_dtype))
     result = accumulator.to(dtype)
     if reduce == "mean":
-        result = _mean_in_source_type(result, rows.size(0))
-    return result, first
+        result = _mean_in_source_type(result, count)
+    return result, torch.full(initial.shape, -1, dtype=torch.int64)
 
 
 def _coo_buffers(src, index, out, dim_size):
@@ -113,20 +130,54 @@ def _coo_buffers(src, index, out, dim_size):
     )
 
 
+def _reduce_coo_uniform(batch_src, uniq, starts, k, reduce):
+    src_dtype = batch_src.dtype
+    work_dtype = torch.float32 if src_dtype in (torch.float16, torch.bfloat16) else src_dtype
+    segs = uniq.numel()
+    grouped = batch_src.reshape(segs, k, -1).to(work_dtype)
+    if reduce in ("sum", "mean"):
+        if not src_dtype.is_floating_point:
+            acc = grouped.sum(dim=1)
+        else:
+            acc = torch.zeros((segs, grouped.size(2)), dtype=work_dtype)
+            for off in range(k):
+                acc.add_(grouped[:, off, :])
+        val = acc.to(src_dtype)
+        if reduce == "mean":
+            val = _mean_in_source_type(val, k)
+        return val, torch.full((segs, grouped.size(2)), batch_src.size(0), dtype=torch.int64)
+    limits = torch.finfo(src_dtype) if src_dtype.is_floating_point else torch.iinfo(src_dtype)
+    identity = limits.max if reduce == "min" else limits.min
+    best_val, best_idx, valid = _extreme_best(grouped, 1, reduce)
+    improved = ((best_val < identity) if reduce == "min" else (best_val > identity)) & valid
+    val = torch.where(improved, best_val, torch.full_like(best_val, identity)).to(src_dtype)
+    arg = torch.where(improved, starts[:, None] + best_idx, torch.full_like(best_idx, batch_src.size(0)))
+    return val, arg
+
+
 def _reduce_coo(src, index, out, dim_size, reduce):
     source, labels, result, arguments = _coo_buffers(src, index, out, dim_size)
     limits = torch.finfo(src.dtype) if src.is_floating_point() else torch.iinfo(src.dtype)
     extreme = reduce in ("min", "max")
     identity = limits.max if reduce == "min" else limits.min
     for batch, row_labels in enumerate(labels):
-        for label in torch.unique_consecutive(row_labels).tolist():
-            positions = (row_labels == label).nonzero().flatten()
+        if row_labels.numel() == 0:
+            continue
+        uniq, counts = torch.unique_consecutive(row_labels, return_counts=True)
+        starts = counts.cumsum(0) - counts
+        if out is None and uniq.numel() > 1 and bool((counts == counts[0]).all()):
+            val, arg = _reduce_coo_uniform(source[batch], uniq, starts, int(counts[0].item()), reduce)
+            result[batch, uniq] = val
+            arguments[batch, uniq] = arg
+            continue
+        for label, start, cnt in zip(uniq.tolist(), starts.tolist(), counts.tolist()):
+            positions = torch.arange(start, start + cnt, dtype=torch.int64)
             initial = result[batch, label]
             if out is None and extreme:
                 initial = torch.full_like(initial, identity)
-            elif out is not None and positions[0].item() == 0:
+            elif out is not None and start == 0:
                 initial = result[batch, 0]
-            value, first = _fold_segment(source[batch, positions], initial, positions, reduce)
+            value, first = _fold_segment(source[batch, start:start + cnt], initial, positions, reduce)
             result[batch, label] = value
             arguments[batch, label] = torch.where(first >= 0, first, source.size(1))
     if out is None and extreme:

@@ -37,14 +37,18 @@ def cpu_reference(row, col, rows, cols, data=None):
         data_values = None
 
     row_stride, col_stride, length = _broadcast_plan(row_queries, col_queries)
+    lookup = {}
+    for edge, (edge_row, edge_col) in enumerate(zip(row_values, col_values)):
+        lookup.setdefault((edge_row, edge_col), []).append(edge)
     out_rows = []
     out_cols = []
     out_data = []
     for position in range(length):
         query_row = row_queries[position * row_stride]
         query_col = col_queries[position * col_stride]
-        for edge, (edge_row, edge_col) in enumerate(zip(row_values, col_values)):
-            if edge_row == query_row and edge_col == query_col:
+        matches = lookup.get((query_row, query_col))
+        if matches:
+            for edge in matches:
                 out_rows.append(query_row)
                 out_cols.append(query_col)
                 out_data.append(data_values[edge] if data_values is not None else edge)

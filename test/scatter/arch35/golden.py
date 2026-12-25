@@ -82,26 +82,45 @@ def _cpu_views(src, index, out, dim, request):
     ), arg
 
 
-def _apply_cpu_value(views, offset, reduce):
-    row_size = views.src_dim_size * views.flat_after
-    before = offset // row_size
-    position = (offset % row_size) // views.flat_after
-    inner = offset % views.flat_after
-    target = int(views.index[before, position, inner].item())
-    value = views.src[before, position, inner].item()
-    key = (before, target, inner)
+def _apply_cpu_vectorized(views, reduce):
+    if views.src.numel() == 0:
+        return
     if reduce in ("sum", "add", "mean"):
-        views.out[key] += value
+        if views.out.dtype in (torch.float16, torch.bfloat16):
+            for position in range(views.src_dim_size):
+                idx_p = views.index[:, position:position + 1, :]
+                val_p = views.src[:, position:position + 1, :]
+                cur = views.out.gather(1, idx_p)
+                views.out.scatter_(1, idx_p, cur + val_p)
+        else:
+            views.out.scatter_add_(1, views.index, views.src)
         if views.count is not None:
-            views.count[key] += 1
-    elif reduce == "mul":
-        views.out[key] *= value
-    elif reduce == "min" and value <= views.out[key]:
-        views.out[key] = value
-        views.arg[key] = position
-    elif reduce == "max" and value >= views.out[key]:
-        views.out[key] = value
-        views.arg[key] = position
+            views.count.scatter_add_(
+                1, views.index, torch.ones_like(views.index, dtype=torch.int64)
+            )
+        return
+    for position in range(views.src_dim_size):
+        idx_p = views.index[:, position:position + 1, :]
+        val_p = views.src[:, position:position + 1, :]
+        if reduce == "mul":
+            cur = views.out.gather(1, idx_p)
+            views.out.scatter_(1, idx_p, cur * val_p)
+        elif reduce == "min":
+            cur = views.out.gather(1, idx_p)
+            mask = val_p <= cur
+            updated_val = torch.where(mask, val_p, cur)
+            views.out.scatter_(1, idx_p, updated_val)
+            cur_arg = views.arg.gather(1, idx_p)
+            updated_arg = torch.where(mask, torch.full_like(cur_arg, position), cur_arg)
+            views.arg.scatter_(1, idx_p, updated_arg)
+        else:
+            cur = views.out.gather(1, idx_p)
+            mask = val_p >= cur
+            updated_val = torch.where(mask, val_p, cur)
+            views.out.scatter_(1, idx_p, updated_val)
+            cur_arg = views.arg.gather(1, idx_p)
+            updated_arg = torch.where(mask, torch.full_like(cur_arg, position), cur_arg)
+            views.arg.scatter_(1, idx_p, updated_arg)
 
 
 def _finalize_cpu_output(src, out, arg, views, request):
@@ -138,6 +157,5 @@ def scatter_cpu(src, index, **kwargs):
     oc = _new_cpu_output(sc, request, out_size)
     sbc = sc.expand_as(ic) if sc.size(dim) == 1 else sc
     views, arg = _cpu_views(sbc, ic, oc, dim, request)
-    for offset in range(sbc.numel()):
-        _apply_cpu_value(views, offset, request.reduce)
+    _apply_cpu_vectorized(views, request.reduce)
     return _finalize_cpu_output(sc, oc, arg, views, request)

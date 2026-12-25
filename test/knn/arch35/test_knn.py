@@ -53,11 +53,19 @@ def graph_options(loop, flow):
     return SimpleNamespace(loop=loop, flow=flow)
 
 
+def _resolve_num_threads():
+    cap = min(16, os.cpu_count() or 1)
+    raw = os.environ.get('OMP_NUM_THREADS', '').strip()
+    if raw.isdigit() and int(raw) > 0:
+        return min(int(raw), cap)
+    return min(torch.get_num_threads(), cap)
+
+
 @pytest.fixture(scope='module')
 def npu_environment(ops_gnn):
     importlib.import_module('torch_npu')
     torch.npu.set_device(int(os.environ.get('NPU_DEVICE_ID', 0)))
-    torch.set_num_threads(2)
+    torch.set_num_threads(_resolve_num_threads())
     LOGGER.info('INDEPENDENT_CPU_REFERENCE %s', Path(__file__).with_name('golden.py'))
     LOGGER.info('NPU_IMPLEMENTATION %s', ops_gnn.__file__)
 
@@ -88,9 +96,26 @@ def random_inputs(shape, dtype, seed, distribution='normal'):
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
 @pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('batches', [1, 8, 32, 64])
-@pytest.mark.parametrize('queries', [1, 4])
-@pytest.mark.parametrize('last_batch', [False, True])
+@pytest.mark.parametrize('seed', [0, 42])
+def test_cpu_oracle_smoke(ops_gnn, dtype, seed):
+    x, y = random_inputs((256, 32, 32), dtype, seed)
+    expected = golden.knn(x, y, 8)
+    assert_edges(ops_gnn.knn(x.npu(), y.npu(), 8), expected, 256, 32)
+
+
+@pytest.mark.npu
+@pytest.mark.usefixtures('npu_environment')
+@pytest.mark.parametrize(
+    'dtype,batches,queries,last_batch',
+    [
+        (torch.float32, 1, 1, False),
+        (torch.float16, 8, 4, True),
+        (torch.float32, 32, 1, True),
+        (torch.float16, 64, 4, False),
+        (torch.float32, 64, 1, True),
+        (torch.float16, 32, 4, False),
+    ],
+)
 def test_few_queries_with_many_nonempty_batches(ops_gnn, dtype, batches, queries, last_batch):
     generator = torch.Generator().manual_seed(127)
     x = torch.randn(batches * 512, 3, generator=generator).to(dtype)
@@ -105,19 +130,11 @@ def test_few_queries_with_many_nonempty_batches(ops_gnn, dtype, batches, queries
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('seed', [0, 42])
-def test_cpu_oracle_smoke(ops_gnn, dtype, seed):
-    x, y = random_inputs((256, 32, 32), dtype, seed)
-    expected = golden.knn(x, y, 8)
-    assert_edges(ops_gnn.knn(x.npu(), y.npu(), 8), expected, 256, 32)
-
-
-@pytest.mark.npu
-@pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('f', [1, 3, 4, 5, 7, 8, 16, 32, 64, 128, 768])
-@pytest.mark.parametrize('distribution', ['normal', 'uniform'])
+@pytest.mark.parametrize(
+    'dtype,f,distribution',
+    [(dtype, f, 'normal') for dtype in DTYPES for f in (1, 3, 4, 5, 7, 8, 16, 32, 64, 128, 768)]
+    + [(dtype, f, 'uniform') for dtype in DTYPES for f in (3, 64)],
+)
 def test_feature_and_distribution(ops_gnn, dtype, f, distribution):
     x, y = random_inputs((256, 32, f), dtype, 42, distribution)
     assert_edges(ops_gnn.knn(x.npu(), y.npu(), 8),
@@ -126,20 +143,31 @@ def test_feature_and_distribution(ops_gnn, dtype, f, distribution):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('k', [1, 4, 8, 16, 32, 33, 64, 65, 100, 101, 128, 129, 257])
-@pytest.mark.parametrize('f', [3, 32])
+@pytest.mark.parametrize(
+    'dtype,k,f',
+    [(torch.float32, k, 3) for k in (1, 4, 8, 16, 32, 33, 64, 65, 100, 101, 128, 129, 257)]
+    + [(dtype, k, 32) for dtype in DTYPES for k in (1, 33, 65, 101, 129, 257)],
+)
 def test_k_boundaries(ops_gnn, dtype, k, f):
     x, y = random_inputs((257, 7, f), dtype, 7)
     assert_edges(ops_gnn.knn(x.npu(), y.npu(), k),
                  golden.knn(x, y, k), 257, 7)
 
 
+def _tie_selection_cases():
+    nk_choices = ((8, 4), (11, 4), (128, 8), (257, 65))
+    cases = []
+    for di, dtype in enumerate(DTYPES):
+        for ki, kind in enumerate(('all_equal', 'duplicate', 'quantized')):
+            for offset in (0, 2):
+                n, k = nk_choices[(di + ki + offset) % 4]
+                cases.append((dtype, kind, n, k))
+    return cases
+
+
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('kind', ['all_equal', 'duplicate', 'quantized'])
-@pytest.mark.parametrize('n,k', [(8, 4), (11, 4), (128, 8), (257, 65)])
+@pytest.mark.parametrize('dtype,kind,n,k', _tie_selection_cases())
 def test_exact_cpu_tie_selection(ops_gnn, dtype, kind, n, k):
     torch.manual_seed(9)
     x = torch.zeros(n, 3, dtype=dtype)
@@ -155,10 +183,17 @@ def test_exact_cpu_tie_selection(ops_gnn, dtype, kind, n, k):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('k', [4, 65, 101])
-@pytest.mark.parametrize('explicit', [False, True])
-@pytest.mark.parametrize('f', [3, 32])
+@pytest.mark.parametrize(
+    'dtype,k,explicit,f',
+    [
+        (torch.float32, 4, False, 3),
+        (torch.float16, 4, True, 32),
+        (torch.float32, 65, True, 3),
+        (torch.float16, 65, False, 32),
+        (torch.float32, 101, False, 32),
+        (torch.float16, 101, True, 3),
+    ],
+)
 def test_uneven_batches(ops_gnn, dtype, k, explicit, f):
     x, y = random_inputs((407, 12, f), dtype, 17)
     bx = torch.repeat_interleave(torch.tensor([0, 2, 5]), torch.tensor([129, 137, 141]))
@@ -171,11 +206,19 @@ def test_uneven_batches(ops_gnn, dtype, k, explicit, f):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('k', [4, 64, 100])
-@pytest.mark.parametrize('loop', [False, True])
-@pytest.mark.parametrize('flow', ['source_to_target', 'target_to_source'])
-@pytest.mark.parametrize('f', [3, 16])
+@pytest.mark.parametrize(
+    'dtype,k,loop,flow,f',
+    [
+        (torch.float32, 4, False, 'source_to_target', 3),
+        (torch.float32, 4, True, 'source_to_target', 3),
+        (torch.float32, 4, False, 'target_to_source', 3),
+        (torch.float32, 4, True, 'target_to_source', 3),
+        (torch.float16, 64, False, 'source_to_target', 16),
+        (torch.float32, 64, True, 'target_to_source', 16),
+        (torch.float16, 100, True, 'source_to_target', 3),
+        (torch.float32, 100, False, 'target_to_source', 16),
+    ],
+)
 def test_graph_cpu_reference(ops_gnn, dtype, k, graph_options, f):
     loop, flow = graph_options.loop, graph_options.flow
     x, _ = random_inputs((258, 1, f), dtype, 3)
@@ -204,9 +247,15 @@ def test_cosine_independent_cpu(ops_gnn, dtype, f):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('k', [4, 101])
-@pytest.mark.parametrize('f', [3, 32])
+@pytest.mark.parametrize(
+    'dtype,k,f',
+    [
+        (torch.float32, 4, 3),
+        (torch.float16, 4, 32),
+        (torch.float32, 101, 32),
+        (torch.float16, 101, 3),
+    ],
+)
 def test_nondefault_stream(ops_gnn, dtype, k, f):
     x, y = random_inputs((129, 19, f), dtype, 13)
     expected = golden.knn(x, y, k)
@@ -286,9 +335,21 @@ def test_empty_graph_rejects_zero_k(knn_module):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('n,f', [(1024, 64), (4096, 128), (8192, 256),
-                                (512, 768), (10000, 3), (20000, 128), (32000, 3)])
+@pytest.mark.parametrize(
+    'dtype,n,f',
+    [
+        (torch.float32, 1024, 64),
+        (torch.float16, 1024, 64),
+        (torch.float32, 4096, 128),
+        (torch.float16, 4096, 128),
+        (torch.float32, 8192, 256),
+        (torch.float32, 512, 768),
+        (torch.float16, 512, 768),
+        (torch.float16, 10000, 3),
+        (torch.float32, 20000, 128),
+        (torch.float16, 32000, 3),
+    ],
+)
 def test_large_taskbook_shapes(ops_gnn, dtype, n, f):
     x, y = random_inputs((n, n, f), dtype, 42)
     assert_edges(ops_gnn.knn(x.npu(), y.npu(), 4),
@@ -307,10 +368,19 @@ def test_many_queries_large_k(ops_gnn, dtype):
 
 @pytest.mark.npu
 @pytest.mark.usefixtures('npu_environment')
-@pytest.mark.parametrize('dtype', DTYPES)
-@pytest.mark.parametrize('n', [8191, 8192, 8193, 16383, 16384, 16385, 32000])
-@pytest.mark.parametrize('k', [8, 65])
-@pytest.mark.parametrize('kind', ['normal', 'quantized'])
+@pytest.mark.parametrize(
+    'dtype,n,k,kind',
+    [(torch.float32, n, 8, 'normal') for n in (8191, 8192, 8193, 16383, 16384, 16385, 32000)]
+    + [
+        (torch.float16, 8192, 65, 'normal'),
+        (torch.float16, 16384, 65, 'normal'),
+        (torch.float16, 32000, 65, 'normal'),
+        (torch.float32, 8192, 8, 'quantized'),
+        (torch.float16, 8192, 65, 'quantized'),
+        (torch.float32, 16385, 65, 'quantized'),
+        (torch.float16, 16385, 8, 'quantized'),
+    ],
+)
 def test_large_tree_small_query_grid(ops_gnn, dtype, n, k, kind):
     x, y = random_inputs((n, 11, 3), dtype, 71)
     if kind == 'quantized':

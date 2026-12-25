@@ -106,26 +106,58 @@ class _TieOrder:
 
 def _l2_distances(x, y):
     distances = torch.zeros((len(y), len(x)), dtype=x.dtype)
+    if x.shape[1] == 0:
+        return distances
+    xt = x.T.contiguous()
+    yt = y.T.contiguous()
+    buf0 = torch.empty((len(y), len(x)), dtype=x.dtype)
+    buf1 = torch.empty((len(y), len(x)), dtype=x.dtype)
     grouped = x.shape[1] - x.shape[1] % 4
     for start in range(0, grouped, 4):
-        delta = y[:, None, start:start + 4] - x[None, :, start:start + 4]
-        square = delta * delta
-        group = ((square[:, :, 0] + square[:, :, 1]) + square[:, :, 2]) + square[:, :, 3]
-        distances = distances + group
+        torch.sub(yt[start].unsqueeze(1), xt[start].unsqueeze(0), out=buf0)
+        buf0.mul_(buf0)
+        torch.sub(yt[start + 1].unsqueeze(1), xt[start + 1].unsqueeze(0), out=buf1)
+        buf1.mul_(buf1)
+        buf0.add_(buf1)
+        torch.sub(yt[start + 2].unsqueeze(1), xt[start + 2].unsqueeze(0), out=buf1)
+        buf1.mul_(buf1)
+        buf0.add_(buf1)
+        torch.sub(yt[start + 3].unsqueeze(1), xt[start + 3].unsqueeze(0), out=buf1)
+        buf1.mul_(buf1)
+        buf0.add_(buf1)
+        distances.add_(buf0)
     for feature in range(grouped, x.shape[1]):
-        delta = y[:, None, feature] - x[None, :, feature]
-        distances = distances + delta * delta
+        torch.sub(yt[feature].unsqueeze(1), xt[feature].unsqueeze(0), out=buf0)
+        buf0.mul_(buf0)
+        distances.add_(buf0)
     return distances
 
 
-def _select_l2(distances, queries, k, order):
-    threshold = distances.topk(k, dim=1, largest=False).values[:, -1]
-    result = []
-    for distance, query, cutoff in zip(distances, queries, threshold):
-        candidates = (distance <= cutoff).nonzero().flatten().tolist()
+def _select_l2(distances, queries, k, points, order_box):
+    top = distances.topk(k, dim=1, largest=False, sorted=True)
+    top_vals, top_idx = top.values, top.indices
+    cutoff = top_vals[:, -1]
+    at_or_below = (distances <= cutoff.unsqueeze(1)).sum(dim=1)
+    has_boundary_tie = at_or_below > k
+    has_internal_tie = (
+        (top_vals[:, 1:] == top_vals[:, :-1]).any(dim=1)
+        if k > 1
+        else torch.zeros(len(queries), dtype=torch.bool)
+    )
+    needs_tie = has_boundary_tie | has_internal_tie
+    if not bool(needs_tie.any()):
+        return top_idx
+    if order_box[0] is None:
+        order_box[0] = _TieOrder(points)
+    order = order_box[0]
+    result = top_idx.clone()
+    for row_idx in needs_tie.nonzero().flatten().tolist():
+        distance = distances[row_idx]
+        query = queries[row_idx]
+        candidates = (distance <= cutoff[row_idx]).nonzero().flatten().tolist()
         selected = sorted(candidates, key=lambda i: (float(distance[i]), order.key(i, query)))[:k]
-        result.append(torch.tensor(selected, dtype=torch.long))
-    return torch.stack(result)
+        result[row_idx] = torch.tensor(selected, dtype=torch.long)
+    return result
 
 
 def _batch_labels(x, y, batch_x, batch_y, batch_size):
@@ -182,7 +214,7 @@ def _knn_impl(query):
         if k > len(source_ids):
             raise ValueError('golden: k exceeds the candidate count in a query batch')
         points = x[source_ids]
-        order = None if cosine else _TieOrder(points)
+        order_box = [None]
         for first in range(0, len(query_ids), QUERY_BLOCK_SIZE):
             rows = query_ids[first:first + QUERY_BLOCK_SIZE]
             queries = y[rows]
@@ -192,7 +224,7 @@ def _knn_impl(query):
                 distances = 1 - b @ a.T
                 columns = distances.argsort(dim=1, stable=True)[:, :k]
             else:
-                columns = _select_l2(_l2_distances(points, queries), queries, k, order)
+                columns = _select_l2(_l2_distances(points, queries), queries, k, points, order_box)
             edges.append(torch.stack((rows.repeat_interleave(k), source_ids[columns].flatten())))
     return torch.cat(edges, dim=1)
 

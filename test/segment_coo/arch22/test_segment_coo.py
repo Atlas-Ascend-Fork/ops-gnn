@@ -51,11 +51,14 @@ class RunOptions(NamedTuple):
 
 def _run(npu_api, src, index, reduce="sum", options=RunOptions()):
     dim_size, out, api_name, layout, expected, expected_arg, device_inputs = options
-    if expected is None:
-        expected = cpu_reference(src, index, out=out, dim_size=dim_size, reduce=reduce)
     want_arg = api_name in ("segment_min_coo", "segment_max_coo")
-    if want_arg and expected_arg is None:
-        _, expected_arg = cpu_reference_arg(src, index, out=out, dim_size=dim_size, reduce=reduce)
+    if want_arg and expected is None and expected_arg is None:
+        expected, expected_arg = cpu_reference_arg(src, index, out=out, dim_size=dim_size, reduce=reduce)
+    else:
+        if expected is None:
+            expected = cpu_reference(src, index, out=out, dim_size=dim_size, reduce=reduce)
+        if want_arg and expected_arg is None:
+            _, expected_arg = cpu_reference_arg(src, index, out=out, dim_size=dim_size, reduce=reduce)
     source, indices, output = device_inputs or (
         _device_view(src, layout),
         _device_view(index, layout),

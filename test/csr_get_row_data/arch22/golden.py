@@ -23,17 +23,34 @@ def _to_output(values, dtype):
 
 
 def csr_get_row_data_reference(indptr, indices, rows, data=None):
-    bounds = indptr.detach().cpu().tolist()
-    row_ids = rows.detach().cpu().tolist()
-    values = data.detach().cpu().tolist() if data is not None else None
-    num_rows = len(bounds) - 1
-
-    result = []
-    for row in row_ids:
-        if not 0 <= row < num_rows:
-            continue
-        for entry in range(bounds[row], bounds[row + 1]):
-            result.append(values[entry] if values is not None else entry)
-
+    bounds = indptr.detach().cpu().to(torch.int64)
+    row_ids = rows.detach().cpu().to(torch.int64)
+    num_rows = bounds.numel() - 1
     dtype = data.dtype if data is not None else indices.dtype
-    return _to_output(result, dtype)
+
+    valid = (row_ids >= 0) & (row_ids < num_rows)
+    valid_rows = row_ids[valid]
+    if valid_rows.numel() == 0:
+        return torch.empty(0, dtype=dtype)
+    starts = bounds[valid_rows]
+    lengths = bounds[valid_rows + 1] - starts
+    total = int(lengths.sum().item())
+    if total == 0:
+        return torch.empty(0, dtype=dtype)
+    offsets = lengths.cumsum(0) - lengths
+    edge_ids = (
+        torch.repeat_interleave(starts, lengths, output_size=total)
+        + torch.arange(total, dtype=torch.int64)
+        - torch.repeat_interleave(offsets, lengths, output_size=total)
+    )
+    if data is not None:
+        d = data.detach().cpu()
+        signed_view = {
+            torch.uint16: torch.int16,
+            torch.uint32: torch.int32,
+            torch.uint64: torch.int64,
+        }.get(d.dtype)
+        if signed_view is not None:
+            return d.view(signed_view).index_select(0, edge_ids).view(d.dtype)
+        return d.index_select(0, edge_ids)
+    return edge_ids.to(dtype)

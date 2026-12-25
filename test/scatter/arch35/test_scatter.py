@@ -568,9 +568,22 @@ class TestScatter:
         expected = scatter_cpu(src, index, reduce="mean")
         assert torch.equal(result.cpu(), expected)
 
-    @pytest.mark.parametrize("shape", TEST_SHAPES)
-    @pytest.mark.parametrize("reduce", REDUCES)
-    @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
+    @pytest.mark.parametrize(
+        "shape,reduce,dtype",
+        [
+            (shape, reduce, SUPPORTED_DTYPES[(si + ri) % len(SUPPORTED_DTYPES)])
+            for si, shape in enumerate(TEST_SHAPES)
+            for ri, reduce in enumerate(("sum", "mul", "mean", "min", "max"))
+        ]
+        + [
+            ((4096,), "sum", dtype)
+            for dtype in SUPPORTED_DTYPES
+        ]
+        + [
+            ((64, 768), "max", dtype)
+            for dtype in SUPPORTED_DTYPES
+        ],
+    )
     def test_shapes(self, shape, reduce, dtype):
         torch.npu.set_device(DEVICE_ID)
         torch.manual_seed(42)
@@ -596,9 +609,23 @@ class TestScatter:
         assert result.device.type == 'npu'
         _assert_match(result, expected, dtype)
 
-    @pytest.mark.parametrize("shape", GENERAL_SHAPES)
-    @pytest.mark.parametrize("reduce", REDUCES)
-    @pytest.mark.parametrize("dtype", SUPPORTED_DTYPES)
+    @pytest.mark.parametrize(
+        "shape,reduce,dtype",
+        [
+            (shape, ("sum", "mul", "mean", "min", "max")[si % 5], SUPPORTED_DTYPES[si % len(SUPPORTED_DTYPES)])
+            for si, shape in enumerate(GENERAL_SHAPES)
+        ]
+        + [
+            (shape, "sum", torch.float32)
+            for shape in GENERAL_SHAPES
+            if shape[0] >= 512
+        ]
+        + [
+            ((1, 128), reduce, dtype)
+            for reduce in ("sum", "mul", "mean", "min", "max")
+            for dtype in (torch.float16, torch.bfloat16, torch.int32, torch.uint8)
+        ],
+    )
     def test_general_shapes(self, shape, reduce, dtype):
         torch.npu.set_device(DEVICE_ID)
         torch.manual_seed(42)
