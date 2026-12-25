@@ -125,3 +125,11 @@ def test_empty_coo_diagonal_insertion(shape, offset, device):
     for result, reference in zip(actual, expected):
         assert result.device == device
         assert torch.equal(result.cpu(), reference)
+
+
+_SHARED_SUM = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "arch22" / "test_functional.py"))
+# Reuse the arch22 sum cases against the arch35 kernel instead of duplicating
+# the same test bodies in both architecture directories.
+globals().update({name: value for name, value in _SHARED_SUM.items()
+                  if name.startswith("test_") and "sum" in name})

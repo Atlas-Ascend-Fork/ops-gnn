@@ -45,6 +45,7 @@ from .gather_csr import gather_csr as _gather_csr_npu
 from .ind2ptr import _ind2ptr_npu
 from .index_select import index_select as _index_select_npu
 from .ptr2ind import _ptr2ind_npu
+from .scatter import scatter as _scatter_npu
 from .segment_csr import segment_csr as _segment_csr_npu
 
 _SUPPORTED_ARCHS = ("dav-2201", "dav-3510")
@@ -286,6 +287,83 @@ def _install_sparse_mul_frontend() -> None:
         _frontend_state["mul_"] = sparse_mul_
 
 
+class _SegmentSum(torch.autograd.Function):
+    """CSR segment sum with the ``gather_csr`` kernel backward on NPU."""
+
+    @staticmethod
+    def forward(ctx, value, rowptr):
+        ctx.save_for_backward(rowptr)
+        return _segment_csr_npu(value, rowptr, None, "sum")
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        (rowptr,) = ctx.saved_tensors
+        return _gather_csr_npu(grad_out, rowptr), None
+
+
+def _sparse_sum_all(src, value):
+    if value is not None:
+        return value.sum()
+    return torch.tensor(src.nnz(), dtype=src.dtype(), device=src.device())
+
+
+def _sparse_sum_dim0(src, value):
+    col = src.storage.col()
+    if value is None:
+        value = torch.ones(col.numel(), dtype=src.dtype(), device=col.device)
+    return _scatter_npu(value, col, dim=0, dim_size=src.size(1), reduce="sum")
+
+
+def _sparse_sum_dim1(src, value):
+    rowptr = src.storage.rowptr()
+    if value is None:
+        return (rowptr[1:] - rowptr[:-1]).to(src.dtype())
+    return _SegmentSum.apply(value, rowptr)
+
+
+def _sparse_sum_npu(src, dim):
+    """Evaluate ``torch_sparse.sum`` for NPU ``SparseTensor`` inputs."""
+    value = src.storage.value()
+    if dim is None:
+        return _sparse_sum_all(src, value)
+    if dim < 0:
+        dim = src.dim() + dim
+    if dim == 0:
+        return _sparse_sum_dim0(src, value)
+    if dim == 1:
+        return _sparse_sum_dim1(src, value)
+    if dim > 1 and value is not None:
+        return value.sum(dim=dim - 1)
+    raise ValueError(f"Invalid reduction dimension {dim}")
+
+
+def _install_sparse_sum_frontend() -> None:
+    import torch_sparse.reduce as reduce_mod
+
+    installed_sum = _frontend_state.get("sum")
+    if installed_sum is not None and reduce_mod.sum is installed_sum:
+        torch_sparse.sum = installed_sum
+        return
+    original_sum = reduce_mod.sum
+    original_reduction = reduce_mod.reduction
+
+    @wraps(original_sum)
+    def sparse_sum(src, dim=None):
+        if src.device().type == "npu":
+            return _sparse_sum_npu(src, dim)
+        return original_sum(src, dim)
+
+    @wraps(original_reduction)
+    def sparse_reduction(src, dim=None, reduce="sum"):
+        if src.device().type == "npu" and reduce == "sum":
+            return _sparse_sum_npu(src, dim)
+        return original_reduction(src, dim, reduce)
+
+    reduce_mod.reduction = sparse_reduction
+    reduce_mod.sum = torch_sparse.sum = sparse_sum
+    _frontend_state["sum"] = sparse_sum
+
+
 def _install_torch_sparse_frontends() -> None:
     if torch_sparse is None:
         return
@@ -307,6 +385,7 @@ def _install_torch_sparse_frontends() -> None:
         from .torch_sparse_spmm_arch22 import install_spmm_frontend
         install_spmm_frontend()
     _install_sparse_mul_frontend()
+    _install_sparse_sum_frontend()
 
     import torch_sparse.diag as diag
 

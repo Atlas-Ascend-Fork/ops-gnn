@@ -4295,6 +4295,8 @@ A2/A3 上 `import ops_gnn` 同时安装 `torch_sparse.spmm`（COO）、`torch_sp
 
 `torch_sparse.mul` / `mul_` 配合稠密行/列缩放张量时提供 NPU 前端适配：行缩放通过 `ops_gnn.gather_csr` 展开缩放张量，列缩放通过 `ops_gnn.index_select` 收集（float16/bfloat16 缩放张量先转换为 float32 再执行原生收集，随后按 `value.dtype` 转回，无权输入则转回缩放张量 dtype），缩放后的边值返回新的 `SparseTensor`（`mul_` 原地更新）。支持上游 `(rows, 1, ...)` / `(1, cols, ...)` 带特征尾维的缩放形状，二维缩放向量在 `value` 为多维时也可广播到尾部特征维。自动求导覆盖边 `value` 与缩放张量。非 NPU 输入及 SparseTensor × SparseTensor 分支保持上游实现。Ascend 950 构建尚未提供原生 `index_select` 绑定时，列缩放临时回退到 `torch.index_select`。
 
+`torch_sparse.sum`（包括 `SparseTensor.sum` 与 `torch_sparse.reduce.reduction(..., reduce="sum")`）同样提供 NPU `SparseTensor` 前端适配：加权 `dim=0` 走 `ops_gnn.scatter`（保留反向），加权 `dim=1` 走 `ops_gnn.segment_csr`（反向复用 `ops_gnn.gather_csr` 原生内核），无权输入使用 scatter 计数或 rowptr 差分，`dim=None` 与 feature 维归约使用原生张量运算；非 NPU 输入保持上游实现。
+
 ### non_diag_mask
 
 ```text

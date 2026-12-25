@@ -4750,6 +4750,8 @@ On A2/A3, `import ops_gnn` also installs the NPU frontends for `torch_sparse.spm
 
 `torch_sparse.mul` / `mul_` with a dense row or column scaling tensor are adapted on NPU: row-wise scaling expands the scaling tensor through `ops_gnn.gather_csr`, column-wise scaling gathers through `ops_gnn.index_select` (float16/bfloat16 scales are converted to float32 for the native gather and cast back to `value.dtype`, or to the scale dtype for unweighted inputs), and the scaled edge values are returned as a new `SparseTensor` (`mul_` updates in place). The upstream `(rows, 1, ...)` / `(1, cols, ...)` scaling shapes with trailing feature dimensions are supported, and a two-dimensional scaling vector also broadcasts over trailing dimensions of a multi-dimensional `value`. Autograd follows the edge `value` and the scaling tensor. Non-NPU inputs and the SparseTensor-by-SparseTensor branch keep the upstream implementation. On Ascend 950 builds where the native `index_select` binding is not available, column-wise scaling temporarily falls back to `torch.index_select`.
 
+`torch_sparse.sum` (including `SparseTensor.sum` and `torch_sparse.reduce.reduction(..., reduce="sum")`) is also adapted for NPU `SparseTensor`: weighted `dim=0` uses `ops_gnn.scatter` with autograd, weighted `dim=1` uses `ops_gnn.segment_csr` with a `gather_csr` kernel backward, unweighted inputs use scatter counts or row-pointer differences, and `dim=None` or feature-dimension reductions use native tensor operations. Non-NPU inputs keep the upstream implementation.
+
 ### non_diag_mask
 
 ```text

@@ -156,3 +156,136 @@ def test_non_diag_mask_op_dispatches_on_npu(device):
     actual = torch.ops.torch_sparse.non_diag_mask(
         row.to(device), col.to(device), 3, 3, 0)
     _require_equal(actual.cpu(), expected)
+
+
+def _sum_source(weighted=True, rows=7, cols=9):
+    row = torch.tensor([6, 0, 2, 2, 0, 5])
+    col = torch.tensor([8, 1, 4, 4, 1, 3])
+    value = torch.arange(6, dtype=torch.float32) if weighted else None
+    return row, col, value, (rows, cols)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("dim", [None, 0, 1, -1])
+def test_public_sum_matches_torch_sparse_cpu(weighted, dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, value, sizes = _sum_source(weighted)
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=sizes)
+    expected = torch_sparse.sum(source, dim=dim)
+    actual = torch_sparse.sum(source.to(device), dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected.cpu(), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dim", [0, 1])
+def test_sparse_tensor_sum_method(dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, value, sizes = _sum_source(True)
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=sizes)
+    expected = source.sum(dim=dim)
+    actual = source.to(device).sum(dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
+
+
+def _check_sum_backward(source_fn, dim, device, seed):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, _, sizes = source_fn(True)
+    value = torch.randn(6, generator=torch.Generator().manual_seed(seed))
+    value_cpu = value.clone().requires_grad_(True)
+    value_npu = value.clone().to(device).requires_grad_(True)
+    source_cpu = torch_sparse.SparseTensor(row=row, col=col, value=value_cpu,
+                                           sparse_sizes=sizes)
+    source_npu = torch_sparse.SparseTensor(
+        row=row.to(device), col=col.to(device), value=value_npu,
+        sparse_sizes=sizes)
+    out_cpu = torch_sparse.sum(source_cpu, dim=dim)
+    out_cpu.sum().backward()
+    out_npu = torch_sparse.sum(source_npu, dim=dim)
+    out_npu.sum().backward()
+    torch.testing.assert_close(out_npu.cpu(), out_cpu, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(value_npu.grad.cpu(), value_cpu.grad,
+                               rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("dim", [0, 1])
+def test_public_sum_backward_matches_cpu(dim, device):
+    _check_sum_backward(_sum_source, dim, device, 3)
+
+
+@pytest.mark.parametrize("dim", [0, 1])
+def test_public_sum_feature_values(dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, _, sizes = _sum_source(True)
+    value = torch.randn(6, 2, generator=torch.Generator().manual_seed(5))
+    source_cpu = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                           sparse_sizes=sizes)
+    source_npu = torch_sparse.SparseTensor(
+        row=row.to(device), col=col.to(device), value=value.to(device),
+        sparse_sizes=sizes)
+    expected = torch_sparse.sum(source_cpu, dim=dim)
+    actual = torch_sparse.sum(source_npu, dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("dim", [None, 0, 1])
+def test_public_sum_empty_graph(dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row = torch.empty(0, dtype=torch.int64)
+    col = torch.empty(0, dtype=torch.int64)
+    value = torch.empty(0, dtype=torch.float32)
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=(0, 0))
+    expected = torch_sparse.sum(source, dim=dim)
+    actual = torch_sparse.sum(source.to(device), dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected.cpu(), rtol=0, atol=0)
+
+
+def test_public_sum_reduction_alias(device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, value, sizes = _sum_source(True)
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=sizes)
+    expected = torch_sparse.sum(source, dim=1)
+    actual = torch_sparse.reduce.reduction(source.to(device), 1, reduce="sum")
+    torch.testing.assert_close(actual.cpu(), expected, rtol=0, atol=0)
+
+
+def _sum_duplicate_source(weighted=True):
+    row = torch.tensor([0, 0, 0, 1, 2, 2])
+    col = torch.tensor([1, 1, 1, 3, 0, 0])
+    value = (torch.tensor([0.5, -1.5, 2.0, 3.0, -0.25, 4.0])
+             if weighted else None)
+    return row, col, value, (4, 5)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("dim", [None, 0, 1, -1])
+def test_public_sum_duplicate_indices_matches_cpu(weighted, dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row, col, value, sizes = _sum_duplicate_source(weighted)
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=sizes)
+    expected = torch_sparse.sum(source, dim=dim)
+    actual = torch_sparse.sum(source.to(device), dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected.cpu(), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dim", [0, 1])
+def test_public_sum_duplicate_indices_backward(dim, device):
+    _check_sum_backward(_sum_duplicate_source, dim, device, 7)
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("shape", [(0, 0), (0, 4), (4, 0), (3, 4)])
+@pytest.mark.parametrize("dim", [None, 0, 1])
+def test_public_sum_empty_shapes_matches_cpu(weighted, shape, dim, device):
+    torch_sparse = pytest.importorskip("torch_sparse")
+    row = torch.empty(0, dtype=torch.int64)
+    col = torch.empty(0, dtype=torch.int64)
+    value = torch.empty(0, dtype=torch.float32) if weighted else None
+    source = torch_sparse.SparseTensor(row=row, col=col, value=value,
+                                       sparse_sizes=shape)
+    expected = torch_sparse.sum(source, dim=dim)
+    actual = torch_sparse.sum(source.to(device), dim=dim)
+    torch.testing.assert_close(actual.cpu(), expected.cpu(), rtol=0, atol=0)
