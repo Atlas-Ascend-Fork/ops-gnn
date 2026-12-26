@@ -94,7 +94,7 @@ def nearest_scipy(x, y, batch_x=None, batch_y=None):
     for label in bx.unique_consecutive():
         ix = (bx == label).nonzero().flatten()
         iy = (by == label).nonzero().flatten()
-        if not _IS_X86_HOST and f >= 5 and ix.numel() * iy.numel() <= 16384:
+        if not _IS_X86_HOST and f >= 5 and ix.numel() * iy.numel() <= 20000:
             codes = _nearest_panel_batch(x[ix], y[iy])
             out[ix] = iy[codes]
         else:
